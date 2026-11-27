@@ -93,3 +93,18 @@ def test_failed_original_snapshot_preserves_document(model, monkeypatch):
     assert not model.load_new_image(Image.new("RGB", (8, 8)), "other.png")
     assert model.image.tobytes() == original
     assert model.current_path == "photo.png"
+
+
+def test_undo_redo_preserves_exif_and_icc_profile(model):
+    source = Image.new("RGBA", (4, 4), (10, 20, 30, 255))
+    exif = source.getexif()
+    exif[271] = "TestCamera"
+    source.info["exif"] = exif.tobytes()
+    source.info["icc_profile"] = b"test-icc-profile"
+    assert model.load_new_image(source, "exif_photo.png")
+    edit(model, "red")
+    assert model.undo()
+    assert model.image.getexif()[271] == "TestCamera"
+    assert model.image.info.get("icc_profile") == b"test-icc-profile"
+    assert model.undo(redo=True)
+    assert model.image.getpixel((0, 0)) == (255, 0, 0, 255)

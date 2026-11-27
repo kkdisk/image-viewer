@@ -149,6 +149,7 @@ def main():
         print(os.path.abspath(dist_path))
     else:
         print("錯誤：打包似乎失敗了，在 'dist' 目錄中找不到執行檔。")
+        sys.exit(1)
 
     # 清理臨時檔案
     try:

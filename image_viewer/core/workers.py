@@ -102,8 +102,12 @@ class ThumbnailWorker(QRunnable):
 
                 # [Optimization] 直接轉換為 RGBA，避免先轉 RGB (如果支援)
                 final_img = img if img.mode == 'RGBA' else img.convert("RGBA")
-
-                qimage = ImageQt(final_img)
+                try:
+                    # 複製為獨立 QImage，避免跨執行緒訊號傳遞受底層 buffer 生命週期影響
+                    qimage = ImageQt(final_img).copy()
+                finally:
+                    if final_img is not img:
+                        final_img.close()
                 self.signals.thumbnail_ready.emit(
                     qimage,
                     self.path,

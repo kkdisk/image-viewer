@@ -85,7 +85,7 @@ jobs:
         if errorlevel 1 exit /b %errorlevel%
         python -m maturin build --release --locked --manifest-path rust_ext/Cargo.toml --out rust_ext/wheels
         if errorlevel 1 exit /b %errorlevel%
-        python -m pip install --no-index --find-links rust_ext/wheels image-viewer-rs==2.5.0
+        for %%w in (rust_ext\wheels\*.whl) do python -m pip install --no-index --force-reinstall "%%w"
 
     - name: Test Windows with Rust extension
       env:

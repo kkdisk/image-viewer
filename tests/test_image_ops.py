@@ -2,12 +2,15 @@ import os
 import pytest
 from PIL import Image
 
+from image_viewer.core.exif_utils import ExifDecoder
 from image_viewer.core.image_ops import (
     normalize_and_validate_image_path,
     build_white_balance_effect,
     compute_fine_tune_factors,
     build_fine_tune_effect,
+    parse_zoom_input,
 )
+from image_viewer.core.pixmap_cache import PixmapCache
 
 
 # --- normalize_and_validate_image_path ---
@@ -169,3 +172,42 @@ class TestBuildFineTuneEffect:
         func = build_fine_tune_effect(0.01, 0.01, 0.01)
         result = func(img)
         assert result.size == img.size
+
+
+class TestParseZoomInputAndHelpers:
+    """測試縮放解析、EXIF 解碼器與 PixmapCache。"""
+
+    def test_parse_zoom_input_valid_and_clamped(self):
+        assert parse_zoom_input("150%") == (1.5, None)
+        assert parse_zoom_input("2.5") == (2.5, None)
+        assert parse_zoom_input("200") == (2.0, None)
+        scale_low, warn_low = parse_zoom_input("0.1%")
+        assert scale_low == 0.01 and warn_low is not None
+        scale_high, warn_high = parse_zoom_input("2000%")
+        assert scale_high == 10.0 and warn_high is not None
+
+    @pytest.mark.parametrize("bad", ["", "   ", "abc", ".", "1.2.3", "0", "0%"])
+    def test_parse_zoom_input_invalid(self, bad):
+        with pytest.raises(ValueError):
+            parse_zoom_input(bad)
+
+    def test_exif_decoder_caches_and_bounds(self):
+        decoder = ExifDecoder(max_cache_size=2)
+        assert decoder.decode_bytes(b"") == "[空數據]"
+        assert decoder.decode_bytes(b"Sony\x00\x00") == "Sony"
+        assert decoder.decode_bytes(b"\x01\x02\x03") == "[Hex: 010203]"
+        assert decoder.decode_bytes(b"Canon") == "Canon"
+        assert len(decoder._cache) <= 2
+
+    def test_pixmap_cache_lru_eviction(self, qapp):
+        cache = PixmapCache(stats_log_interval=0, fallback_max_size=2)
+        cache.max_size = 2
+        img = Image.new("RGBA", (10, 10), "red")
+        cache.get_scaled(img, 1.0)
+        cache.get_scaled(img, 2.0)
+        cache.get_scaled(img, 1.0)  # hit，將 1.0 移到最近使用
+        cache.get_scaled(img, 3.0)  # 淘汰 2.0
+        assert 1.0 in cache._scaled_pixmaps
+        assert 2.0 not in cache._scaled_pixmaps
+        assert cache.hits == 1
+        assert cache.misses == 3

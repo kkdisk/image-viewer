@@ -12,6 +12,13 @@ class ReportExporter:
     """將重複圖片掃描結果匯出為報告。"""
 
     @staticmethod
+    def _sanitize_csv_cell(value: object) -> object:
+        """防範試算表軟體開啟 CSV 時觸發公式注入。"""
+        if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+            return f"'{value}"
+        return value
+
+    @staticmethod
     def export_csv(groups: list[DuplicateGroup], output_path: Path) -> Path:
         """匯出 CSV 格式報告。"""
         output_path = Path(output_path)
@@ -27,7 +34,9 @@ class ReportExporter:
                     w, h = img.dimensions
                     writer.writerow([
                         group.group_id + 1, match_label, group.max_distance,
-                        img.filename, str(img.filepath), img.file_size, w, h,
+                        ReportExporter._sanitize_csv_cell(img.filename),
+                        ReportExporter._sanitize_csv_cell(str(img.filepath)),
+                        img.file_size, w, h,
                     ])
         return output_path
 
@@ -40,16 +49,17 @@ class ReportExporter:
         total_files = sum(g.file_count for g in groups)
         total_saveable = sum(g.saveable_size for g in groups)
 
-        rows_html = ""
+        rows: list[str] = []
         for group in groups:
             match_label = "精確相同" if group.match_type == "exact" else "視覺相似"
             badge_cls = "badge-exact" if group.match_type == "exact" else "badge-similar"
-            for i, img in enumerate(group.images):
+            best = group.get_best_image()
+            for img in group.images:
                 w, h = img.dimensions
-                file_uri = img.filepath.as_uri()
-                best = group.get_best_image()
+                file_uri = img.filepath.resolve().as_uri()
                 is_best = "⭐ 建議保留" if best and img.filepath == best.filepath else ""
-                rows_html += f"""<tr>
+                rows.append(
+                    f"""<tr>
                     <td>{group.group_id + 1}</td>
                     <td><span class="{badge_cls}">{match_label}</span></td>
                     <td>{group.max_distance}</td>
@@ -60,6 +70,8 @@ class ReportExporter:
                     <td>{w} × {h}</td>
                     <td>{is_best}</td>
                 </tr>"""
+                )
+        rows_html = "".join(rows)
 
         html_content = f"""<!DOCTYPE html>
 <html lang="zh-TW">

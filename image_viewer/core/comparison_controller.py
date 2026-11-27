@@ -140,7 +140,7 @@ class ComparisonController(QObject):
             self.view.left.set_image(self.reference)
         self.refresh()
 
-    def shutdown(self):
+    def shutdown(self, timeout_ms: int = 2000):
         self.clear()
         self.pool.clear()
-        return self.pool.waitForDone(2000)
+        return self.pool.waitForDone(timeout_ms)

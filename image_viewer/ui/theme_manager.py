@@ -84,7 +84,7 @@ class ThemeManager:
             base_path = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
             # 注意：這裡的路徑調整要小心，因為我們在 image_viewer/ui/theme_manager.py
             # 原始檔案是在根目錄，setStyleSheet 需要絕對路徑或者相對於執行檔的路徑
-            # 我們假設 dark_theme.qss 在根目錄 (d:\Code\AI_generate_Code\image-viewer\dark_theme.qss)
+            # dark_theme.qss 預設位於專案根目錄或 PyInstaller 解壓縮目錄
 
             # 使用 os.getcwd() 可能不準確，最好是相對於入口點
             # 但這裡我們先嘗試獲取專案根目錄

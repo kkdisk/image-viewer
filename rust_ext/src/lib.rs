@@ -1,8 +1,8 @@
-/// Image Viewer Rust 擴充模組
-///
-/// 提供影像處理加速功能，透過 PyO3 暴露給 Python 呼叫。
-/// 所有函式設計為 graceful fallback — Python 端會在 import 失敗時
-/// 自動退回純 Python 實作。
+//! Image Viewer Rust 擴充模組
+//!
+//! 提供影像處理加速功能，透過 PyO3 暴露給 Python 呼叫。
+//! 所有函式設計為 graceful fallback — Python 端會在 import 失敗時
+//! 自動退回純 Python 實作。
 
 mod hashing;
 mod comparison;

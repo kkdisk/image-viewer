@@ -1,5 +1,6 @@
 """檔案操作模組 — 刪除（移至回收桶）與移動檔案。"""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -80,7 +81,7 @@ class FileOperator:
         if not filepath.exists():
             raise FileNotFoundError(f"檔案不存在: {filepath}")
         if sys.platform == "win32":
-            subprocess.Popen(["explorer", "/select,", str(filepath)])
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(str(filepath))])
         elif sys.platform == "darwin":
             subprocess.Popen(["open", "-R", str(filepath)])
         else:

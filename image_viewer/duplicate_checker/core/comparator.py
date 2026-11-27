@@ -188,14 +188,20 @@ class ImageComparator:
         phash_results = {}
         if self._mode in ("similar", "both"):
             # 過濾掉 MD5 階段已失敗的檔案
-            valid_paths = [
-                p for p in str_paths
-                if p not in {str(ep) for ep, _ in self._errors}
-            ]
+            md5_error_paths = {str(ep) for ep, _ in self._errors}
+            valid_paths = [p for p in str_paths if p not in md5_error_paths]
             if valid_paths and self._hasher.algorithm == "phash":
-                raw_phash = image_viewer_rs.batch_phash(
-                    valid_paths, self._hasher._hash_size
-                )
+                try:
+                    raw_phash = image_viewer_rs.batch_phash(
+                        valid_paths,
+                        self._hasher._hash_size,
+                        self._hasher.max_image_pixels,
+                    )
+                except TypeError:
+                    # 相容舊版尚未重編的兩參數 Rust 擴充函式
+                    raw_phash = image_viewer_rs.batch_phash(
+                        valid_paths, self._hasher._hash_size
+                    )
                 for path_str, hash_bytes in raw_phash:
                     if hash_bytes:  # 空的 bytes 表示失敗
                         phash_results[path_str] = _rust_bytes_to_imagehash(
@@ -254,11 +260,11 @@ class ImageComparator:
             groups.extend(exact_groups)
 
         if self._mode in ("similar", "both"):
-            # 排除已在精確比對中找到的檔案（避免重複列出）
+            # 每個精確重複群組保留第一張作為代表參與相似比對，避免漏檢與精確群組相似的圖片
             exact_paths: set[Path] = set()
             if self._mode == "both":
                 for g in groups:
-                    for img in g.images:
+                    for img in g.images[1:]:
                         exact_paths.add(img.filepath)
 
             similar_groups = self._find_similar_duplicates(
@@ -341,6 +347,8 @@ class ImageComparator:
                     dist,
                 )
                 max_dist[ry] = current_max
+            else:
+                max_dist[rx] = max(max_dist.get(rx, 0), dist)
 
         # 比對所有配對
         for i in range(n):

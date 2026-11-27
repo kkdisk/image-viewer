@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-11-27
+
+### Fixed
+
+- `EditHistory.write()` 寫入 PNG 快照時保留 EXIF 與 ICC Profile 並啟用 `compress_level=1`，修正 Undo／Redo 後遺失 EXIF 資訊的問題。
+- 修正主視窗 `closeEvent()` 在效果執行緒逾時時未排程自動續關、以及未一併關閉重複圖片檢查器視窗的問題。
+- 修正放大鏡倍率微調後未即時套用，以及預覽期間開啟放大鏡未顯示調整後影像（`display_image`）的問題。
+- 修正雙圖比較模式載入圖片時的中央視圖閃爍與載入失敗後狀態脫鉤，並讓「重設」按鈕在閒置時不再誤啟動調整流程。
+- 修正調整套用中性參數短路與模式尺寸檢查、`ThumbnailWorker` 跨執行緒 `QImage` 複製、以及重複檢查器 `mode="both"` 與 Python 回退路徑 `max_distance` 計算。
+
+### Security
+
+- Rust 影像運算與雜湊函式加入輸入邊界／像素上限（`max_pixels`）檢查，並透過 `py.detach()` 釋放 Python GIL 以避免阻塞 UI。
+- 重複檢查器 Python 路徑補上 `validate_image_dimensions` 像素上限保護；報告匯出加入 CSV 公式注入防護與相對路徑 URI 正規化。
+
+### Changed
+
+- 抽離 `ExifDecoder`、`PixmapCache` 與 `parse_zoom_input`，並清理 Clippy 警告及修正 CI／`build.py` 建置腳本。
+
 ## [2.5.0] - 2026-10-18
 
 ### Added

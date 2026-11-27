@@ -1,7 +1,7 @@
-/// 相似度比對模組 — Union-Find 分組與 Hamming Distance
-///
-/// 對大量圖片的 pHash 做 O(n²) 配對比較，使用 Union-Find 合併相似圖片。
-/// 1000 張圖片時：Python ~5 秒 → Rust ~0.05 秒。
+//! 相似度比對模組 — Union-Find 分組與 Hamming Distance
+//!
+//! 對大量圖片的 pHash 做 O(n²) 配對比較，使用 Union-Find 合併相似圖片。
+//! 1000 張圖片時：Python ~5 秒 → Rust ~0.05 秒。
 
 use pyo3::prelude::*;
 
@@ -32,12 +32,17 @@ pub fn hamming_distance(hash_a: Vec<u8>, hash_b: Vec<u8>) -> PyResult<u32> {
 ///     回傳格式：Vec<(Vec<usize>, u32)> — (群組索引, 最大距離)。
 #[pyfunction]
 pub fn find_similar_groups(
+    py: Python<'_>,
     hashes: Vec<Vec<u8>>,
     threshold: u32,
 ) -> PyResult<Vec<(Vec<usize>, u32)>> {
+    Ok(py.detach(move || find_similar_groups_inner(&hashes, threshold)))
+}
+
+fn find_similar_groups_inner(hashes: &[Vec<u8>], threshold: u32) -> Vec<(Vec<usize>, u32)> {
     let n = hashes.len();
     if n < 2 {
-        return Ok(Vec::new());
+        return Vec::new();
     }
 
     // 初始化 Union-Find
@@ -70,16 +75,14 @@ pub fn find_similar_groups(
     }
 
     // 過濾：只保留至少 2 張圖片的群組
-    let result: Vec<(Vec<usize>, u32)> = group_map
+    group_map
         .into_iter()
         .filter(|(_, members)| members.len() >= 2)
         .map(|(root, members)| {
             let dist = max_dist[root];
             (members, dist)
         })
-        .collect();
-
-    Ok(result)
+        .collect()
 }
 
 // ============================================================================
@@ -187,7 +190,7 @@ mod tests {
             vec![0xFF, 0x00], // 和 0 完全相同
             vec![0x00, 0xFF], // 距離 = 16
         ];
-        let groups = find_similar_groups(hashes, 5).unwrap();
+        let groups = find_similar_groups_inner(&hashes, 5);
         assert_eq!(groups.len(), 1); // 只有 {0, 1} 一組
         let (members, dist) = &groups[0];
         assert!(members.contains(&0));
@@ -198,7 +201,7 @@ mod tests {
     #[test]
     fn test_find_similar_groups_no_duplicates() {
         let hashes = vec![vec![0x00], vec![0xFF]];
-        let groups = find_similar_groups(hashes, 2).unwrap();
+        let groups = find_similar_groups_inner(&hashes, 2);
         assert!(groups.is_empty());
     }
 
@@ -210,7 +213,7 @@ mod tests {
             vec![0b11111100], // 距離 a=2
             vec![0b11110000], // 距離 b=2, 距離 a=4
         ];
-        let groups = find_similar_groups(hashes, 4).unwrap();
+        let groups = find_similar_groups_inner(&hashes, 4);
         assert_eq!(groups.len(), 1);
         let (members, _) = &groups[0];
         assert_eq!(members.len(), 3);

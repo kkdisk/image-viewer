@@ -150,3 +150,84 @@ def test_toolbar_icons_distinguish_actions(window, theme):
         fit = window.fit_to_window_action.icon().pixmap(24, 24, mode).toImage()
         assert not undo.isNull() and not redo.isNull() and undo != redo
         assert not compare.isNull() and not fit.isNull() and compare != fit
+
+
+def test_close_waits_for_running_effect_thread(window, qtbot):
+    started, release = threading.Event(), threading.Event()
+
+    def slow_effect(image):
+        started.set()
+        release.wait(5)
+        return image.copy()
+
+    window.show()
+    try:
+        window._apply_effect(slow_effect)
+        qtbot.waitUntil(started.is_set, timeout=3000)
+        assert not window.close()
+        assert window._closing_requested
+        assert window.isVisible()
+        assert not window.isEnabled()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not window.isVisible(), timeout=4000)
+    assert not window.effect_controller.is_busy
+    assert not window.image_loader_thread.isRunning()
+
+
+def test_close_closes_duplicate_checker_window(window):
+    closed = []
+
+    class DummyDupWindow:
+        _worker = None
+
+        def isVisible(self):
+            return True
+
+        def close(self):
+            closed.append(True)
+            return True
+
+    window.duplicate_checker_window = DummyDupWindow()
+    window.close()
+    assert closed == [True]
+
+
+def test_magnifier_uses_preview_image_and_updates_factor(window, qtbot):
+    window.brightness_slider.setValue(150)
+    window._on_fine_tune_slider_released()
+    qtbot.waitUntil(lambda: not window.adjustments.worker.is_busy, timeout=3000)
+    window.toggle_magnifier(True)
+    assert window.magnifier_window._source_image is window.model.display_image
+    assert window.magnifier_window._source_image is not window.model.image
+    window.magnifier_factor_spinbox.setValue(4.5)
+    assert window.magnifier_factor == 4.5
+    assert window.magnifier_window._magnifier_factor == 4.5
+
+
+def test_comparison_mode_preserved_when_load_fails(window, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: None)
+    window.compare_action.setChecked(True)
+    window.toggle_comparison(True)
+    assert window.central_stack.currentWidget() is window.comparison_view
+    window._pending_image_path = "broken.png"
+    window._load_request_id += 1
+    window._on_load_failed("broken", "broken.png", window._load_request_id)
+    assert window.comparison.active
+    assert window.compare_action.isChecked()
+    assert window.central_stack.currentWidget() is window.comparison_view
+
+
+def test_reset_adjustments_does_not_activate_when_idle_and_cancels_when_active(window, qtbot):
+    window.reset_adjustments()
+    assert not window.adjustments.active
+    assert not window.adjustments.worker.is_busy
+
+    window.brightness_slider.setValue(150)
+    window._on_fine_tune_slider_released()
+    qtbot.waitUntil(lambda: not window.adjustments.worker.is_busy, timeout=3000)
+    assert window.adjustments.active
+    window.reset_adjustments()
+    assert not window.adjustments.active
+    assert window.model.preview_image is None
+    assert window.brightness_slider.value() == window.config.ADJUSTMENT_DEFAULT

@@ -1,7 +1,7 @@
 from typing import Any, Callable
 from PIL import Image, ImageOps, ImageFilter
 
-from PyQt6.QtWidgets import QLabel, QScrollArea, QSizePolicy, QWidget, QVBoxLayout
+from PyQt6.QtWidgets import QLabel, QScrollArea, QSizePolicy, QWidget, QVBoxLayout, QMessageBox
 from PyQt6.QtWidgets import QStyle, QDoubleSpinBox, QTreeWidget, QDockWidget
 from PyQt6.QtWidgets import QListWidget, QFormLayout, QLineEdit, QGroupBox, QPushButton
 from PyQt6.QtWidgets import QSlider, QHBoxLayout, QStackedWidget
@@ -231,7 +231,7 @@ class UIManager:
         self.win.magnifier_factor_spinbox.setValue(self.win.magnifier_factor)
         self.win.magnifier_factor_spinbox.setPrefix("放大: ")
         self.win.magnifier_factor_spinbox.setSuffix("x")
-        self.win.magnifier_factor_spinbox.valueChanged.connect(lambda v: setattr(self.win, 'magnifier_factor', v))
+        self.win.magnifier_factor_spinbox.valueChanged.connect(self.win._on_magnifier_factor_changed)
         view_tb.addWidget(self.win.magnifier_factor_spinbox)
         self._create_toolbar("變換", [self.win.undo_action, self.win.redo_action, None, self.win.rotate_left_action,
                              self.win.rotate_right_action, self.win.flip_horizontal_action, self.win.flip_vertical_action])
@@ -480,3 +480,26 @@ class UIManager:
         dialog = ResizeDialog(QSize(self.win.model.image.width, self.win.model.image.height), self.win)
         if new_size := dialog.get_dimensions():
             self.win._apply_effect(lambda img: img.resize((new_size.width(), new_size.height()), LANCZOS_RESAMPLE))
+
+    def show_about_dialog(self) -> None:
+        """顯示關於與常用快捷鍵對話框。"""
+        shortcuts_html = """
+        <p><b>常用快捷鍵:</b></p>
+        <ul style="list-style-type:none; padding-left:0;">
+            <li><b>Ctrl+O</b>: 開啟檔案</li>
+            <li><b>Ctrl+S</b>: 儲存</li>
+            <li><b>Ctrl+Z</b>: 復原</li>
+            <li><b>Ctrl+M</b>: 開啟/關閉放大鏡</li>
+            <li><b>Ctrl+T</b>: 切換主題</li>
+            <li><b>Ctrl+&larr; / Ctrl+&rarr;</b>: 上一個/下一個媒體</li>
+            <li><b>Space</b>: 影片播放/暫停</li>
+            <li><b>&larr; / &rarr;</b>: 影片後退/前進 5 秒</li>
+            <li><b>M</b>: 影片靜音切換</li>
+            <li><b>滑鼠滾輪</b>: 縮放</li>
+        </ul>
+        """
+        QMessageBox.about(self.win, "關於", f"""
+            <h3>{self.config.BASE_WINDOW_TITLE}</h3>
+            <p>一個使用 PyQt6 和 Pillow 打造的圖片瀏覽、編輯與影片播放工具。</p>
+            {shortcuts_html}
+        """)

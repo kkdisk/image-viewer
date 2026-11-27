@@ -24,6 +24,8 @@ class AdjustmentController(QObject):
         self.applying = False
         self.ready = False
         self.version = -1
+        self._in_flight_parameters = None
+        self._rendered_parameters = None
 
     def preview(self, parameters):
         if self.model.image is None or self.applying:
@@ -32,6 +34,7 @@ class AdjustmentController(QObject):
         self.ready = False
         self.version = self.model.document_version
         self.pending = tuple(parameters)
+        self._rendered_parameters = None
         self.worker.invalidate()
         self._start_pending()
         self.changed.emit()
@@ -39,7 +42,9 @@ class AdjustmentController(QObject):
     def _start_pending(self):
         if self.worker.is_busy or self.pending is None:
             return
-        temp, tint, brightness, contrast, saturation = self.pending
+        params = self.pending
+        self._in_flight_parameters = params
+        temp, tint, brightness, contrast, saturation = params
         self.pending = None
         balance = build_white_balance_effect(temp, tint)
         fine = build_fine_tune_effect(brightness, contrast, saturation)
@@ -64,6 +69,7 @@ class AdjustmentController(QObject):
         if not self.active or self.version != self.model.document_version:
             image.close()
             return
+        self._rendered_parameters = self._in_flight_parameters
         self.model.set_preview(image)
         self.ready = True
 
@@ -92,15 +98,40 @@ class AdjustmentController(QObject):
             self.changed.emit()
             self.completed.emit(False)
 
+    @staticmethod
+    def _is_neutral_parameters(parameters) -> bool:
+        if not parameters or len(parameters) != 5:
+            return False
+        temp, tint, brightness, contrast, saturation = parameters
+        return (
+            temp == 0
+            and tint == 0
+            and abs(brightness - 1.0) < 1e-9
+            and abs(contrast - 1.0) < 1e-9
+            and abs(saturation - 1.0) < 1e-9
+        )
+
     def _commit_ready(self):
         success = False
         if self.ready and self.version == self.model.document_version and self.model.preview_image is not None:
-            difference = ImageChops.difference(self.model.image, self.model.preview_image)
-            try:
-                extrema = difference.getextrema()
-                equal = all(high == 0 for low, high in extrema) if isinstance(extrema[0], tuple) else extrema[1] == 0
-            finally:
-                difference.close()
+            if self._is_neutral_parameters(self._rendered_parameters):
+                equal = True
+            elif (
+                self.model.image.mode == self.model.preview_image.mode
+                and self.model.image.size == self.model.preview_image.size
+            ):
+                difference = ImageChops.difference(self.model.image, self.model.preview_image)
+                try:
+                    extrema = difference.getextrema()
+                    equal = (
+                        all(high == 0 for low, high in extrema)
+                        if isinstance(extrema[0], tuple)
+                        else extrema[1] == 0
+                    )
+                finally:
+                    difference.close()
+            else:
+                equal = False
             if equal:
                 success = True
             else:
@@ -113,6 +144,7 @@ class AdjustmentController(QObject):
         self.applying = False
         if success:
             self.active = False
+            self._rendered_parameters = None
             self.model.set_preview(None)
         self.changed.emit()
         self.completed.emit(success)
@@ -124,6 +156,8 @@ class AdjustmentController(QObject):
     def cancel(self):
         self.worker.invalidate()
         self.pending = None
+        self._in_flight_parameters = None
+        self._rendered_parameters = None
         self.active = False
         self.ready = False
         was_applying = self.applying
@@ -133,6 +167,6 @@ class AdjustmentController(QObject):
         if was_applying:
             self.completed.emit(False)
 
-    def shutdown(self):
+    def shutdown(self, timeout_ms: int = 1000):
         self.cancel()
-        return self.worker.stop()
+        return self.worker.stop(timeout_ms)

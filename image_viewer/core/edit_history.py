@@ -25,8 +25,14 @@ class EditHistory:
         if self.directory is None:
             self.directory = tempfile.TemporaryDirectory(prefix="image_viewer_history_")
         path = os.path.join(self.directory.name, uuid.uuid4().hex + ".png")
+        options = {"compress_level": 1}
+        if image.info.get("icc_profile"):
+            options["icc_profile"] = image.info["icc_profile"]
+        exif = image.getexif()
+        if exif:
+            options["exif"] = exif.tobytes()
         try:
-            image.save(path, "PNG")
+            image.save(path, "PNG", **options)
         except Exception:
             if os.path.exists(path):
                 os.remove(path)

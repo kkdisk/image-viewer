@@ -9,6 +9,9 @@ import numpy as np
 from PIL import Image
 import imagehash
 
+from image_viewer.config import Config
+from image_viewer.core.image_ops import validate_image_dimensions
+
 # Rust 擴充模組 (graceful fallback)
 try:
     import image_viewer_rs
@@ -42,29 +45,39 @@ class ImageHasher:
         self,
         algorithm: HashAlgorithm = "phash",
         hash_size: int = 8,
+        max_image_pixels: int = Config.DEFAULT_CONFIG["MAX_IMAGE_PIXELS"],
     ) -> None:
         """初始化雜湊計算器。
 
         Args:
             algorithm: 感知雜湊演算法名稱。
             hash_size: 雜湊大小（影響精確度）。
+            max_image_pixels: 圖片解碼前允許的最大像素數。
 
         Raises:
-            ValueError: 不支援的演算法。
+            ValueError: 不支援的演算法或無效的像素上限。
         """
         if algorithm not in HASH_ALGORITHMS:
             raise ValueError(
                 f"不支援的演算法: {algorithm}。"
                 f"支援的演算法: {', '.join(HASH_ALGORITHMS.keys())}"
             )
+        if max_image_pixels <= 0:
+            raise ValueError("max_image_pixels 必須為正整數")
         self._algorithm = algorithm
         self._hash_func = HASH_ALGORITHMS[algorithm]
         self._hash_size = hash_size
+        self._max_image_pixels = max_image_pixels
 
     @property
     def algorithm(self) -> str:
         """取得目前使用的演算法名稱。"""
         return self._algorithm
+
+    @property
+    def max_image_pixels(self) -> int:
+        """取得單張圖片允許的最大像素數。"""
+        return self._max_image_pixels
 
     def compute_file_hash(self, filepath: Path) -> str:
         """計算檔案的 MD5 雜湊值（用於精確比對）。
@@ -122,6 +135,7 @@ class ImageHasher:
             raise FileNotFoundError(f"檔案不存在: {filepath}")
 
         with Image.open(filepath) as img:
+            validate_image_dimensions(img, self._max_image_pixels)
             # 轉換為 RGB 以確保一致性（處理 RGBA、P 等模式）
             if img.mode not in ("RGB", "L"):
                 img = img.convert("RGB")

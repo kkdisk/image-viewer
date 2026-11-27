@@ -1,6 +1,7 @@
 import logging
 import os
-from typing import Callable, Tuple
+import re
+from typing import Callable, Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageEnhance
@@ -142,3 +143,29 @@ def build_fine_tune_effect(
         return img_proc
 
     return fine_tune_func
+
+
+def parse_zoom_input(text: str) -> Tuple[float, Optional[str]]:
+    """解析使用者輸入的縮放字串，回傳夾持至 [0.01, 10.0] 的倍率與提示訊息。"""
+    stripped = text.strip()
+    if not stripped:
+        raise ValueError("縮放輸入為空")
+
+    has_percent = "%" in stripped
+    clean_text = re.sub(r"[^\d.]", "", stripped.replace("%", ""))
+    if not clean_text or clean_text == "." or clean_text.count(".") > 1:
+        raise ValueError("無效的縮放值")
+
+    value = float(clean_text)
+    if value <= 0:
+        raise ValueError("縮放值必須大於 0")
+
+    scale = value / 100.0 if (has_percent or value >= 10) else value
+    warning: Optional[str] = None
+    if scale < 0.01:
+        scale = 0.01
+        warning = "縮放值過小 (最小 1%)"
+    elif scale > 10.0:
+        scale = 10.0
+        warning = "縮放值過大 (最大 1000%)"
+    return scale, warning
