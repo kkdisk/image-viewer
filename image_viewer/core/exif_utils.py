@@ -75,3 +75,15 @@ class ExifDecoder:
             logging.error(f"解析 EXIF 標籤時出錯: {error}")
             return [("解析 EXIF 時出錯", str(error))]
         return entries
+
+    def populate_tree(self, tree_widget, exif_data: Optional[Dict]) -> None:
+        """清空並填入 QTreeWidget 的 EXIF 標籤項目。"""
+        from PyQt6.QtWidgets import QTreeWidgetItem
+
+        tree_widget.clear()
+        entries = self.format_entries(exif_data)
+        if not entries:
+            QTreeWidgetItem(tree_widget, ["無 EXIF 資訊", ""])
+            return
+        for tag_name, display_value in entries:
+            QTreeWidgetItem(tree_widget, [tag_name, display_value])

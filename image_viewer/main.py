@@ -79,7 +79,7 @@ def main() -> None:
         QMessageBox.critical(None, "設定錯誤", f"應用程式設定錯誤，無法啟動:\n{e}")
         sys.exit(1)
 
-    window = ImageEditorWindow(config)
+    window = ImageEditorWindow(config, persist_preferences=True)
     window.show()
     sys.exit(app.exec())
 

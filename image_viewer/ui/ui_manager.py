@@ -1,19 +1,22 @@
+"""主視窗 UI 建構與狀態同步管理。"""
+
 from typing import Any, Callable
 from PIL import Image, ImageOps, ImageFilter
 
-from PyQt6.QtWidgets import QLabel, QScrollArea, QSizePolicy, QWidget, QVBoxLayout, QMessageBox
-from PyQt6.QtWidgets import QStyle, QDoubleSpinBox, QTreeWidget, QDockWidget
-from PyQt6.QtWidgets import QListWidget, QFormLayout, QLineEdit, QGroupBox, QPushButton
-from PyQt6.QtWidgets import QSlider, QHBoxLayout, QStackedWidget
+from PyQt6.QtWidgets import (
+    QDockWidget, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QLineEdit, QListWidget, QMessageBox, QPushButton, QScrollArea,
+    QSizePolicy, QSlider, QStackedWidget, QToolButton, QTreeWidget,
+    QVBoxLayout, QWidget, QDoubleSpinBox, QFormLayout,
+)
 from PyQt6.QtMultimediaWidgets import QVideoWidget
-
-from PyQt6.QtGui import QIcon, QKeySequence, QAction
-from PyQt6.QtCore import Qt, QSize
+from PyQt6.QtGui import QAction, QIcon
+from PyQt6.QtCore import QSize, Qt
 
 from image_viewer.config import Config, LANCZOS_RESAMPLE
-from image_viewer.ui.widgets import HistogramWidget, ResizeDialog
 from image_viewer.ui.comparison_view import ComparisonView
-from image_viewer.ui.icons import ComparisonIconEngine
+from image_viewer.ui.icons import create_app_icon, create_icon
+from image_viewer.ui.widgets import HistogramWidget, ResizeDialog
 from image_viewer.utils.decorators import requires_image
 
 
@@ -23,27 +26,24 @@ class UIManager:
         self.config = config
 
     def setup_ui(self) -> None:
+        self.win.setWindowIcon(create_app_icon())
+
         self.win.image_label = QLabel()
         self.win.image_label.setObjectName("imageLabel")
         self.win.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.win.image_label.setSizePolicy(
             QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Expanding
+            QSizePolicy.Policy.Expanding,
         )
         self.win.image_label.setMouseTracking(True)
-        self.win.image_label.setToolTip(
-            "滑鼠滾輪: 縮放\n"
-            "左鍵拖曳: 平移\n"
-            "Ctrl+M: 開啟/關閉放大鏡"
-        )
 
         self.win.scroll_area = QScrollArea()
         self.win.scroll_area.setObjectName("scrollArea")
         self.win.scroll_area.setWidget(self.win.image_label)
         self.win.scroll_area.setWidgetResizable(True)
+
         self.win.video_widget = QVideoWidget()
         self.win.video_widget.setObjectName("videoWidget")
-
         self.win.video_page = QWidget()
         self.win.video_page.setObjectName("videoPage")
         video_layout = QVBoxLayout(self.win.video_page)
@@ -74,73 +74,86 @@ class UIManager:
         controls_layout.addWidget(self.win.video_volume_slider)
         video_layout.addWidget(self.win.video_controls)
 
+        self.win.startup_page = self._create_startup_page()
+        # 相容舊有屬性參考
+        self.win.startup_container = self.win.startup_page
+
         self.win.central_stack = QStackedWidget()
+        self.win.central_stack.addWidget(self.win.startup_page)
         self.win.central_stack.addWidget(self.win.scroll_area)
         self.win.central_stack.addWidget(self.win.video_page)
         self.win.comparison_view = ComparisonView()
         self.win.central_stack.addWidget(self.win.comparison_view)
-        self.win.central_stack.setCurrentWidget(self.win.scroll_area)
+        self.win.central_stack.setCurrentWidget(self.win.startup_page)
         self.win.setCentralWidget(self.win.central_stack)
 
-        self.win.startup_container = QWidget(self.win.scroll_area.viewport())
-        startup_layout = QVBoxLayout(self.win.startup_container)
-        startup_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        startup_layout.setContentsMargins(0, 0, 0, 0)
+    def _create_startup_page(self) -> QWidget:
+        page = QWidget()
+        page.setObjectName("startupPage")
+        outer = QVBoxLayout(page)
+        outer.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.win.startup_label = QLabel("拖曳圖片或影片至此，或點擊左上角「開啟」")
+        card = QFrame()
+        card.setObjectName("startupCard")
+        card.setMinimumWidth(460)
+        card.setMaximumWidth(560)
+        card_layout = QVBoxLayout(card)
+        card_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        card_layout.setSpacing(12)
+
+        icon_label = QLabel()
+        icon_label.setPixmap(create_app_icon().pixmap(56, 56))
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        card_layout.addWidget(icon_label)
+
+        self.win.startup_label = QLabel("拖曳圖片、影片或 7z 壓縮檔至此")
+        self.win.startup_label.setObjectName("titleLabel")
         self.win.startup_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.win.startup_label.setStyleSheet("""
-            color: #888;
-            font-size: 20px;
-            padding: 20px;
-            background-color: transparent;
-        """)
-        startup_layout.addWidget(self.win.startup_label)
+        card_layout.addWidget(self.win.startup_label)
 
-        self.win.startup_container.setStyleSheet("background-color: transparent;")
-        self.win.startup_container.lower()
-        self.win.startup_container.setVisible(True)
-        self.win.startup_container.setGeometry(self.win.scroll_area.viewport().rect())
+        hint = QLabel(
+            "支援 JPG / PNG / WebP / GIF / MP4 等多種格式\n"
+            "滾輪依游標位置縮放 · 雙擊切換 100% / 最適 · Ctrl+B 雙圖比對"
+        )
+        hint.setObjectName("subtitleLabel")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setWordWrap(True)
+        card_layout.addWidget(hint)
+
+        open_btn = QPushButton("開啟檔案...")
+        open_btn.setObjectName("primaryBtn")
+        open_btn.setMinimumHeight(36)
+        open_btn.setMinimumWidth(140)
+        open_btn.clicked.connect(self.win.open_file_dialog)
+        card_layout.addWidget(open_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        outer.addWidget(card)
+        return page
 
     def create_actions(self):
-        self.icon_map = {
-            "document-open": QStyle.StandardPixmap.SP_DialogOpenButton,
-            "document-save": QStyle.StandardPixmap.SP_DialogSaveButton,
-            "document-save-as": QStyle.StandardPixmap.SP_DialogSaveButton,
-            "application-exit": QStyle.StandardPixmap.SP_DialogCloseButton,
-            "edit-undo": QStyle.StandardPixmap.SP_ArrowBack,
-            "edit-redo": QStyle.StandardPixmap.SP_ArrowForward,
-            "zoom-in": QStyle.StandardPixmap.SP_ToolBarHorizontalExtensionButton,
-            "zoom-out": QStyle.StandardPixmap.SP_ToolBarVerticalExtensionButton,
-            "zoom-fit-best": QStyle.StandardPixmap.SP_DesktopIcon,
-            "zoom-original": QStyle.StandardPixmap.SP_ComputerIcon,
-            "go-previous": QStyle.StandardPixmap.SP_ArrowBack,
-            "go-next": QStyle.StandardPixmap.SP_ArrowForward,
-            "object-rotate-left": QStyle.StandardPixmap.SP_ArrowLeft,
-            "object-rotate-right": QStyle.StandardPixmap.SP_ArrowRight,
-            "help-about": QStyle.StandardPixmap.SP_MessageBoxInformation,
-        }
         self.win.open_action = self._create_action(
-            "開啟...", "document-open", QKeySequence.StandardKey.Open, self.win.open_file_dialog)
+            "開啟...", "document-open", "Ctrl+O", self.win.open_file_dialog)
         self.win.save_action = self._create_action(
-            "儲存", "document-save", QKeySequence.StandardKey.Save, self.win.save_image)
+            "儲存", "document-save", "Ctrl+S", self.win.save_image)
         self.win.save_as_action = self._create_action(
-            "另存為...", "document-save-as", QKeySequence.StandardKey.SaveAs, self.win.save_image_as)
-        self.win.exit_action = self._create_action("離開", "application-exit", None, self.win.close)
-        self.win.undo_action = self._create_action("復原", "edit-undo", QKeySequence.StandardKey.Undo, self.win.undo)
+            "另存為...", "document-save-as", "Ctrl+Shift+S", self.win.save_image_as)
+        self.win.exit_action = self._create_action(
+            "離開", "application-exit", None, self.win.close)
+        self.win.undo_action = self._create_action(
+            "復原", "edit-undo", "Ctrl+Z", self.win.undo)
         self.win.redo_action = self._create_action(
             "重做", "edit-redo", "Ctrl+Shift+Z", self.win.redo)
         self.win.compare_action = self._create_action(
             "雙圖比較", "view-compare", "Ctrl+B", self.win.toggle_comparison, is_checkable=True)
         self.win.zoom_in_action = self._create_action(
-            "放大", "zoom-in", QKeySequence.StandardKey.ZoomIn, self.win.zoom_in)
+            "放大", "zoom-in", "Ctrl+=", self.win.zoom_in)
         self.win.zoom_out_action = self._create_action(
-            "縮小", "zoom-out", QKeySequence.StandardKey.ZoomOut, self.win.zoom_out)
+            "縮小", "zoom-out", "Ctrl+-", self.win.zoom_out)
         self.win.fit_to_window_action = self._create_action(
-            "最適化顯示", "zoom-fit-best", None, self.win.toggle_fit_to_window_mode, is_checkable=True, checked=True)
+            "最適化顯示", "zoom-fit-best", None,
+            self.win.toggle_fit_to_window_mode, is_checkable=True, checked=True)
         self.win.toggle_magnifier_action = self._create_action(
             "放大鏡", "zoom-original", "Ctrl+M", self.win.toggle_magnifier, is_checkable=True)
-
         self.win.toggle_theme_action = self._create_action(
             "切換主題", "preferences-desktop-theme", "Ctrl+T", self.win.theme_manager.toggle_theme)
 
@@ -167,37 +180,35 @@ class UIManager:
     def create_menus(self) -> None:
         mb = self.win.menuBar()
 
-        # 檔案選單
         file_menu = mb.addMenu("&檔案")
         file_menu.addActions([
             self.win.open_action,
             self.win.save_action,
             self.win.save_as_action,
-            self.win.exit_action
         ])
+        self.win.recent_files_menu = file_menu.addMenu("最近開啟的檔案")
+        file_menu.addSeparator()
+        file_menu.addAction(self.win.exit_action)
 
-        # 編輯選單
         edit_menu = mb.addMenu("&編輯")
         edit_menu.addAction(self.win.undo_action)
         edit_menu.addAction(self.win.redo_action)
         edit_menu.addSeparator()
 
-        # 變換子選單
         transform_menu = edit_menu.addMenu("變換")
         transform_menu.addActions([
             self.win.resize_action,
             self.win.rotate_left_action,
             self.win.rotate_right_action,
             self.win.flip_horizontal_action,
-            self.win.flip_vertical_action
+            self.win.flip_vertical_action,
         ])
 
-        # 檢視選單
         view_menu = mb.addMenu("&檢視")
         view_menu.addActions([
             self.win.zoom_in_action,
             self.win.zoom_out_action,
-            self.win.fit_to_window_action
+            self.win.fit_to_window_action,
         ])
         view_menu.addSeparator()
         view_menu.addAction(self.win.toggle_magnifier_action)
@@ -207,13 +218,12 @@ class UIManager:
             self.win.exif_dock.toggleViewAction(),
             self.win.effects_dock.toggleViewAction(),
             self.win.filmstrip_dock.toggleViewAction(),
-            self.win.histogram_dock.toggleViewAction()
+            self.win.histogram_dock.toggleViewAction(),
         ])
         view_menu.addSeparator()
         view_menu.addAction(self.win.toggle_theme_action)
 
-        # 工具選單
-        tools_menu = mb.addMenu("工具(&T)")
+        tools_menu = mb.addMenu("&工具")
         tools_menu.addAction(self.win.open_duplicate_checker_action)
 
         help_menu = mb.addMenu("&說明")
@@ -221,10 +231,11 @@ class UIManager:
 
     def create_toolbars(self):
         self._create_toolbar("檔案", [self.win.open_action, self.win.save_action])
-        view_tb = self._create_toolbar("檢視", [self.win.prev_action, self.win.next_action, None, self.win.zoom_in_action,
-                                       self.win.zoom_out_action,
-                                       self.win.fit_to_window_action, None,
-                                       self.win.toggle_magnifier_action, self.win.compare_action])
+        view_tb = self._create_toolbar("檢視", [
+            self.win.prev_action, self.win.next_action, None,
+            self.win.zoom_in_action, self.win.zoom_out_action, self.win.fit_to_window_action, None,
+            self.win.toggle_magnifier_action, self.win.compare_action,
+        ])
         self.win.magnifier_factor_spinbox = QDoubleSpinBox()
         self.win.magnifier_factor_spinbox.setRange(*self.config.MAGNIFIER_FACTOR_RANGE)
         self.win.magnifier_factor_spinbox.setSingleStep(0.5)
@@ -233,35 +244,67 @@ class UIManager:
         self.win.magnifier_factor_spinbox.setSuffix("x")
         self.win.magnifier_factor_spinbox.valueChanged.connect(self.win._on_magnifier_factor_changed)
         view_tb.addWidget(self.win.magnifier_factor_spinbox)
-        self._create_toolbar("變換", [self.win.undo_action, self.win.redo_action, None, self.win.rotate_left_action,
-                             self.win.rotate_right_action, self.win.flip_horizontal_action, self.win.flip_vertical_action])
+        self._create_toolbar("變換", [
+            self.win.undo_action, self.win.redo_action, None,
+            self.win.rotate_left_action, self.win.rotate_right_action,
+            self.win.flip_horizontal_action, self.win.flip_vertical_action,
+        ])
+        self._setup_statusbar_zoom_controls()
+
+    def _setup_statusbar_zoom_controls(self) -> None:
+        container = QWidget()
+        container.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setSpacing(4)
+
+        zoom_out_btn = QToolButton()
+        zoom_out_btn.setDefaultAction(self.win.zoom_out_action)
+        zoom_out_btn.setAutoRaise(True)
+        zoom_out_btn.setIconSize(QSize(16, 16))
+        zoom_out_btn.setFixedSize(26, 24)
+        layout.addWidget(zoom_out_btn)
+
+        self.win.zoom_entry = QLineEdit()
+        self.win.zoom_entry.setFixedWidth(68)
+        self.win.zoom_entry.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.win.zoom_entry.setPlaceholderText("縮放")
+        self.win.zoom_entry.setToolTip("輸入縮放比例（例如 150% 或 1.5）後按 Enter")
+        self.win.zoom_entry.returnPressed.connect(self.win._on_zoom_entry_submit)
+        layout.addWidget(self.win.zoom_entry)
+
+        zoom_in_btn = QToolButton()
+        zoom_in_btn.setDefaultAction(self.win.zoom_in_action)
+        zoom_in_btn.setAutoRaise(True)
+        zoom_in_btn.setIconSize(QSize(16, 16))
+        zoom_in_btn.setFixedSize(26, 24)
+        layout.addWidget(zoom_in_btn)
+
+        fit_btn = QToolButton()
+        fit_btn.setDefaultAction(self.win.fit_to_window_action)
+        fit_btn.setAutoRaise(True)
+        fit_btn.setIconSize(QSize(16, 16))
+        fit_btn.setFixedSize(26, 24)
+        layout.addWidget(fit_btn)
+
+        self.win.zoom_controls_widget = container
+        self.win.status_bar.addPermanentWidget(container)
 
     def create_docks(self) -> None:
-        # EXIF 資訊 Dock
         self.win.exif_tree = QTreeWidget()
         self.win.exif_tree.setHeaderLabels(["標籤", "值"])
         self.win.exif_tree.setColumnWidth(0, 150)
         self.win.exif_dock = self._create_dock(
-            "EXIF 資訊",
-            Qt.DockWidgetArea.RightDockWidgetArea,
-            self.win.exif_tree,
-            visible=False
+            "EXIF 資訊", Qt.DockWidgetArea.RightDockWidgetArea, self.win.exif_tree, visible=False
         )
 
-        # 效果與調整 Dock
         self.win.effects_dock = self._create_dock(
-            "效果與調整",
-            Qt.DockWidgetArea.RightDockWidgetArea,
-            self._create_effects_panel()
+            "效果與調整", Qt.DockWidgetArea.RightDockWidgetArea, self._create_effects_panel()
         )
 
-        # 直方圖 Dock
         self.win.histogram_widget = HistogramWidget(self.config)
         self.win.histogram_dock = self._create_dock(
-            "直方圖",
-            Qt.DockWidgetArea.RightDockWidgetArea,
-            self.win.histogram_widget,
-            visible=False
+            "直方圖", Qt.DockWidgetArea.RightDockWidgetArea, self.win.histogram_widget, visible=False
         )
 
         self.win.filmstrip_widget = QListWidget()
@@ -270,20 +313,28 @@ class UIManager:
         self.win.filmstrip_widget.setMovement(QListWidget.Movement.Static)
         thumbnail_qsize = QSize(*self.config.THUMBNAIL_SIZE)
         self.win.filmstrip_widget.setIconSize(thumbnail_qsize)
-        self.win.filmstrip_widget.setSpacing(10)
+        self.win.filmstrip_widget.setSpacing(8)
         self.win.filmstrip_widget.setGridSize(QSize(thumbnail_qsize.width() + 12, thumbnail_qsize.height() + 12))
         self.win.filmstrip_widget.setWrapping(False)
         self.win.filmstrip_widget.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.win.filmstrip_widget.currentItemChanged.connect(self.win.on_filmstrip_item_selected)
         self.win.filmstrip_dock = self._create_dock(
-            "預覽", Qt.DockWidgetArea.BottomDockWidgetArea, self.win.filmstrip_widget)
-        self.win.filmstrip_dock.setFixedHeight(160)
+            "預覽", Qt.DockWidgetArea.BottomDockWidgetArea, self.win.filmstrip_widget
+        )
+        self.win.filmstrip_dock.setFixedHeight(148)
 
     def update_ui_state(self):
         has_image = hasattr(self.win, 'model') and self.win.model.image is not None
         has_video = bool(getattr(self.win, 'is_video_mode', False))
         has_media = has_image or has_video
-        self.win.startup_container.setVisible(not has_media)
+        if hasattr(self.win, '_sync_central_view'):
+            self.win._sync_central_view()
+
+        if hasattr(self.win, 'image_label'):
+            self.win.image_label.setToolTip(
+                "滑鼠滾輪: 游標中心縮放\n左鍵拖曳: 平移\n雙擊: 切換 100% / 最適\nCtrl+M: 開啟/關閉放大鏡"
+                if has_image else ""
+            )
 
         actions_to_toggle = [
             self.win.save_action,
@@ -296,7 +347,7 @@ class UIManager:
             self.win.rotate_right_action,
             self.win.flip_horizontal_action,
             self.win.flip_vertical_action,
-            self.win.toggle_magnifier_action
+            self.win.toggle_magnifier_action,
         ]
         busy = self.win.effect_controller.is_busy or self.win._pending_image_path is not None
         adjusting = self.win.adjustments.active
@@ -308,16 +359,16 @@ class UIManager:
         self.win.apply_adjustments_button.setEnabled(has_image and adjusting and not applying)
         self.win.cancel_adjustments_button.setEnabled(has_image and adjusting)
         self.win.reset_adjustments_button.setEnabled(has_image and not busy and not applying)
+        if hasattr(self.win, 'peek_original_button'):
+            self.win.peek_original_button.setEnabled(has_image and adjusting and not applying)
+        if hasattr(self.win, 'zoom_entry'):
+            self.win.zoom_entry.setEnabled(has_image and not busy)
 
         can_undo = hasattr(self.win, 'model') and bool(self.win.model.undo_stack)
         self.win.undo_action.setEnabled(can_undo and not busy and not adjusting)
         self.win.redo_action.setEnabled(bool(self.win.model.redo_stack) and not busy and not adjusting)
-        self.win.prev_action.setEnabled(
-            has_media and self.win.model.get_prev_media_path() is not None
-        )
-        self.win.next_action.setEnabled(
-            has_media and self.win.model.get_next_media_path() is not None
-        )
+        self.win.prev_action.setEnabled(has_media and self.win.model.get_prev_media_path() is not None)
+        self.win.next_action.setEnabled(has_media and self.win.model.get_next_media_path() is not None)
         if hasattr(self.win, 'effects_dock'):
             self.win.effects_dock.widget().setEnabled(has_image and not busy)
         if hasattr(self.win, 'magnifier_factor_spinbox'):
@@ -326,8 +377,10 @@ class UIManager:
     def reset_adjustment_sliders(self):
         if not hasattr(self.win, 'temp_slider'):
             return
-        sliders = [self.win.temp_slider, self.win.tint_slider, self.win.brightness_slider,
-                   self.win.contrast_slider, self.win.saturation_slider]
+        sliders = [
+            self.win.temp_slider, self.win.tint_slider, self.win.brightness_slider,
+            self.win.contrast_slider, self.win.saturation_slider,
+        ]
         for slider in sliders:
             slider.blockSignals(True)
 
@@ -359,11 +412,11 @@ class UIManager:
         shortcut: Any,
         slot: Callable,
         is_checkable: bool = False,
-        checked: bool = False
+        checked: bool = False,
     ) -> QAction:
-        icon = QIcon(ComparisonIconEngine()) if icon_name == "view-compare" else QIcon.fromTheme(icon_name)
-        if icon.isNull() and icon_name in self.icon_map:
-            icon = self.win.style().standardIcon(self.icon_map[icon_name])
+        icon = create_icon(icon_name)
+        if icon.isNull():
+            icon = QIcon.fromTheme(icon_name)
 
         action = QAction(icon, text, self.win)
         if shortcut:
@@ -377,7 +430,8 @@ class UIManager:
 
     def _create_toolbar(self, title: str, actions: list) -> Any:
         toolbar = self.win.addToolBar(title)
-        toolbar.setIconSize(QSize(22, 22))
+        toolbar.setMovable(False)
+        toolbar.setIconSize(QSize(20, 20))
         for action in actions:
             if action:
                 toolbar.addAction(action)
@@ -387,6 +441,7 @@ class UIManager:
 
     def _create_dock(self, title: str, area: Qt.DockWidgetArea, widget: QWidget, visible: bool = True) -> QDockWidget:
         dock = QDockWidget(title, self.win)
+        dock.setObjectName(title)
         dock.setWidget(widget)
         self.win.addDockWidget(area, dock)
         dock.setVisible(visible)
@@ -396,13 +451,7 @@ class UIManager:
         panel = QWidget()
         layout = QVBoxLayout(panel)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-
-        zoom_layout = QFormLayout()
-        self.win.zoom_entry = QLineEdit()
-        self.win.zoom_entry.setFixedWidth(70)
-        self.win.zoom_entry.returnPressed.connect(self.win._on_zoom_entry_submit)
-        zoom_layout.addRow("指定縮放:", self.win.zoom_entry)
-        layout.addLayout(zoom_layout)
+        layout.setSpacing(10)
 
         self.win.fine_tune_group = self._create_slider_group(
             "細緻調整",
@@ -411,7 +460,7 @@ class UIManager:
              ("飽和", "saturation", self.win._on_fine_tune_slider_released)],
             range=self.config.ADJUSTMENT_RANGE,
             default=self.config.ADJUSTMENT_DEFAULT,
-            suffix="%"
+            suffix="%",
         )
         layout.addWidget(self.win.fine_tune_group)
 
@@ -420,7 +469,7 @@ class UIManager:
             [("色溫", "temp", self.win._on_white_balance_slider_released),
              ("色調", "tint", self.win._on_white_balance_slider_released)],
             range=self.config.WHITE_BALANCE_TEMP_RANGE,
-            default=0
+            default=0,
         )
         layout.addWidget(self.win.white_balance_group)
 
@@ -431,25 +480,37 @@ class UIManager:
             ("reset_adjustments_button", "重設", self.win.reset_adjustments),
         ]:
             button = QPushButton(title)
+            if name == "apply_adjustments_button":
+                button.setObjectName("primaryBtn")
             button.clicked.connect(callback)
             setattr(self.win, name, button)
             buttons.addWidget(button)
         layout.addLayout(buttons)
 
+        self.win.peek_original_button = QPushButton(create_icon("eye"), "按住看原圖 (\\)")
+        self.win.peek_original_button.setObjectName("secondaryBtn")
+        self.win.peek_original_button.setToolTip("按住此按鈕或反斜線鍵 \\ 可暫時檢視調整前原圖")
+        self.win.peek_original_button.pressed.connect(lambda: self.win.model.set_peek_original(True))
+        self.win.peek_original_button.released.connect(lambda: self.win.model.set_peek_original(False))
+        layout.addWidget(self.win.peek_original_button)
+
         filters_group = QGroupBox("濾鏡")
-        filters_layout = QVBoxLayout(filters_group)
+        filters_layout = QGridLayout(filters_group)
+        filters_layout.setSpacing(6)
         effect_configs = [
             {"name": "反轉圖片", "func": lambda img: ImageOps.invert(img.convert("RGB")).convert("RGBA")},
             {"name": "轉為灰階", "func": lambda img: img.convert("L").convert("RGBA")},
             {"name": "模糊", "func": lambda img: img.filter(ImageFilter.GaussianBlur(radius=self.config.BLUR_RADIUS))},
             {"name": "銳化", "func": lambda img: img.filter(ImageFilter.SHARPEN)},
             {"name": "懷舊", "func": lambda img: ImageOps.colorize(
-                img.convert("L"), "#704214", "#C0A080").convert("RGBA")}
+                img.convert("L"), "#704214", "#C0A080").convert("RGBA")},
         ]
-        for config in effect_configs:
+        for idx, config in enumerate(effect_configs):
             btn = QPushButton(config["name"])
             btn.clicked.connect(lambda _, f=config["func"]: self.win._apply_effect(f))
-            filters_layout.addWidget(btn)
+            row, col = divmod(idx, 2)
+            col_span = 2 if idx == len(effect_configs) - 1 and idx % 2 == 0 else 1
+            filters_layout.addWidget(btn, row, col, 1, col_span)
         layout.addWidget(filters_group)
         return panel
 
@@ -487,15 +548,15 @@ class UIManager:
         <p><b>常用快捷鍵:</b></p>
         <ul style="list-style-type:none; padding-left:0;">
             <li><b>Ctrl+O</b>: 開啟檔案</li>
-            <li><b>Ctrl+S</b>: 儲存</li>
-            <li><b>Ctrl+Z</b>: 復原</li>
+            <li><b>Ctrl+S / Ctrl+Shift+S</b>: 儲存 / 另存為</li>
+            <li><b>Ctrl+Z / Ctrl+Shift+Z</b>: 復原 / 重做</li>
+            <li><b>Ctrl+B</b>: 雙圖比較</li>
+            <li><b>\\ (按住)</b>: 調整期間暫時預覽原圖</li>
             <li><b>Ctrl+M</b>: 開啟/關閉放大鏡</li>
             <li><b>Ctrl+T</b>: 切換主題</li>
             <li><b>Ctrl+&larr; / Ctrl+&rarr;</b>: 上一個/下一個媒體</li>
-            <li><b>Space</b>: 影片播放/暫停</li>
-            <li><b>&larr; / &rarr;</b>: 影片後退/前進 5 秒</li>
-            <li><b>M</b>: 影片靜音切換</li>
-            <li><b>滑鼠滾輪</b>: 縮放</li>
+            <li><b>Space / &larr; / &rarr; / M</b>: 影片控制</li>
+            <li><b>滑鼠滾輪 / 雙擊</b>: 游標中心縮放 / 切換 100% 與最適</li>
         </ul>
         """
         QMessageBox.about(self.win, "關於", f"""

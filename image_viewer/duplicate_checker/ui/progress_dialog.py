@@ -2,7 +2,7 @@
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QDialog, QVBoxLayout, QLabel, QProgressBar, QPushButton,
+    QDialog, QLabel, QProgressBar, QPushButton, QVBoxLayout,
 )
 
 
@@ -18,25 +18,24 @@ class ProgressDialog(QDialog):
         self.setWindowTitle("掃描進度")
         self.setFixedSize(420, 180)
         self.setWindowFlags(
-            self.windowFlags()
-            & ~Qt.WindowType.WindowContextHelpButtonHint
+            self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint
         )
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(16)
+        layout.setSpacing(14)
 
-        self._title_label = QLabel("🔍 正在掃描...")
-        self._title_label.setStyleSheet("font-size: 16px; font-weight: bold; color: #64ffda;")
+        self._title_label = QLabel("正在掃描圖片...")
+        self._title_label.setObjectName("titleLabel")
         layout.addWidget(self._title_label)
 
         self._message_label = QLabel("準備中...")
-        self._message_label.setStyleSheet("color: #aaa;")
+        self._message_label.setObjectName("subtitleLabel")
         layout.addWidget(self._message_label)
 
         self._progress_bar = QProgressBar()
         self._progress_bar.setMinimum(0)
-        self._progress_bar.setMaximum(0)  # 不確定模式
+        self._progress_bar.setMaximum(0)
         layout.addWidget(self._progress_bar)
 
         self._cancel_btn = QPushButton("取消掃描")

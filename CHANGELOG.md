@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-11-27
+
+### Added
+
+- 統一 24×24 單色向量圖示引擎（`VectorIconEngine`）支援透明通道、高 DPI `scaledPixmap` 與深／淺色主題切換即時重繪，以及向量應用程式圖示（`create_app_icon`）。
+- Windows 10/11 原生 DWM 暗色標題列同步（`ThemeManager.register_window` / `apply_window_titlebar_theme`），主視窗與重複圖片檢查器共用主題系統。
+- 獨立置中啟動空狀態卡片（`startup_page`）、視窗幾何／主題／最近開啟檔案持久化（`UserPreferences`）與「檔案 → 最近開啟的檔案」選單。
+- 游標位置中心縮放、雙擊畫布切換 100%／最適大小、調整期間按住 `\` 或「按住看原圖」按鈕快速對照原圖，以及狀態列右側緊湊縮放控制項（`zoom_entry`）。
+- 重複圖片檢查器新增 SQLite 增量雜湊快取（`HashCache`，依 mtime 與檔案大小驗證）、4 種「智慧保留」策略（最高畫質／最舊／最新／最短路徑）、背景批次刪除／移動工作執行緒（`FileOpWorker`）、資料夾拖放與結果篩選／組內並排比對頁籤。
+
+### Changed
+
+- 補齊 `dark_theme.qss` 之深色 `QComboBox`、停用狀態 `QSlider`／`QToolButton:checked:disabled` 與 `QGroupBox` 內距，並重排右側濾鏡為緊湊雙欄網格、統一「工具」選單。
+- 重複圖片檢查器介面現代化：加入引擎狀態卡、空狀態引導頁、純 Pillow 背景非同步縮圖載入、EXIF 方向校正預覽與隱藏空資訊卡，並支援雙視窗聯動於主視窗開啟檔案。
+
+### Fixed
+
+- 修正 `VectorIconEngine` 未覆寫 `pixmap()`／`scaledPixmap()` 造成 Windows 向量圖示底圖出現未初始化雜訊花屏、偶數尺寸 1px 置中偏移，以及主題切換時圖示快取未更新的問題。
+- 修正狀態列右側縮放控制項被 `QStatusBar` 撐寬與啟動卡片文字斷行問題。
+
 ## [2.5.1] - 2026-11-27
 
 ### Fixed

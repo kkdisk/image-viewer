@@ -32,6 +32,7 @@ class ImageModel(QObject):
         self.history = EditHistory(config.MAX_UNDO_STEPS)
         self.original_snapshot = None
         self.preview_image = None
+        self._peek_original: bool = False
         self.document_version = 0
         self.state_id = uuid.uuid4().hex
         self.saved_state_id = self.state_id
@@ -75,6 +76,7 @@ class ImageModel(QObject):
         self.image = pil_image
         self.current_path = path
         self.original_snapshot = original
+        self._peek_original = False
         self._scale = 1.0
         self._has_unsaved_changes = False
 
@@ -94,6 +96,7 @@ class ImageModel(QObject):
     def set_image(self, pil_image: Image.Image, is_effect_failure: bool = False):
         """更新當前圖片（例如套用濾鏡、復原等操作後）"""
         self.document_version += 1
+        self._peek_original = False
         self._safe_close_image(self.preview_image)
         self.preview_image = None
         self._safe_close_image(self.image)
@@ -115,11 +118,22 @@ class ImageModel(QObject):
 
     @property
     def display_image(self):
+        if self._peek_original and self.image is not None:
+            return self.image
         return self.preview_image if self.preview_image is not None else self.image
+
+    def set_peek_original(self, enabled: bool) -> None:
+        """切換暫時對比調整前底圖（Before/After Peek）。"""
+        enabled = bool(enabled) and self.image is not None
+        if self._peek_original != enabled:
+            self._peek_original = enabled
+            self.preview_changed.emit()
 
     def set_preview(self, image):
         self._safe_close_image(self.preview_image)
         self.preview_image = image
+        if image is None:
+            self._peek_original = False
         self.preview_changed.emit()
 
     def get_original_image(self):
@@ -154,6 +168,7 @@ class ImageModel(QObject):
 
     def clear(self):
         self.document_version += 1
+        self._peek_original = False
         self._safe_close_image(self.preview_image)
         self.preview_image = None
         self._safe_close_image(self.image)

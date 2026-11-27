@@ -4,6 +4,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from image_viewer.duplicate_checker.core.scanner import ImageScanner
 from image_viewer.duplicate_checker.core.comparator import ImageComparator, CompareMode
+from image_viewer.duplicate_checker.core.hash_cache import HashCache
 from image_viewer.duplicate_checker.core.hasher import ImageHasher, HashAlgorithm
 
 
@@ -66,12 +67,17 @@ class ScanWorker(QThread):
 
             self.progress_updated.emit(0, total, f"找到 {total} 張圖片，正在計算雜湊值...")
 
-            # 階段 2：計算雜湊並比對
+            # 階段 2：計算雜湊並比對（啟用 SQLite 增量快取）
             hasher = ImageHasher(algorithm=self._algorithm)
+            try:
+                hash_cache = HashCache()
+            except Exception:
+                hash_cache = None
             comparator = ImageComparator(
                 mode=self._mode,
                 threshold=self._threshold,
                 hasher=hasher,
+                hash_cache=hash_cache,
             )
 
             def on_progress(current: int, total: int) -> None:

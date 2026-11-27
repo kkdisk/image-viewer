@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Literal, Optional
 
+import imagehash
+
+from image_viewer.duplicate_checker.core.hash_cache import HashCache
 from image_viewer.duplicate_checker.core.hasher import ImageHasher, ImageInfo
 
 # Rust 擴充模組 (graceful fallback)
@@ -55,15 +58,21 @@ class DuplicateGroup:
         sizes = sorted([img.file_size for img in self.images], reverse=True)
         return sum(sizes[1:])  # 除了最大的之外的總和
 
-    def get_best_image(self) -> ImageInfo | None:
-        """取得建議保留的圖片（解析度最高、檔案最大）。"""
+    def get_best_image(self, strategy: str = "highest_quality") -> ImageInfo | None:
+        """依指定策略取得建議保留的圖片。"""
         if not self.images:
             return None
+        if strategy == "oldest":
+            return min(self.images, key=lambda img: (img.modified_time, str(img.filepath)))
+        if strategy == "newest":
+            return max(self.images, key=lambda img: (img.modified_time, -len(str(img.filepath))))
+        if strategy == "shortest_path":
+            return min(self.images, key=lambda img: (len(str(img.filepath)), str(img.filepath)))
         return max(
             self.images,
             key=lambda img: (
-                img.dimensions[0] * img.dimensions[1],  # 像素數
-                img.file_size,  # 檔案大小
+                img.dimensions[0] * img.dimensions[1],
+                img.file_size,
             ),
         )
 
@@ -80,6 +89,7 @@ class ImageComparator:
         mode: CompareMode = "both",
         threshold: int = DEFAULT_THRESHOLD,
         hasher: ImageHasher | None = None,
+        hash_cache: Optional[HashCache] = None,
     ) -> None:
         """初始化比對器。
 
@@ -87,10 +97,12 @@ class ImageComparator:
             mode: 比對模式。
             threshold: 相似度門檻（Hamming distance），僅在相似比對時使用。
             hasher: 圖片雜湊計算器，若為 None 則使用預設設定。
+            hash_cache: 選用的 SQLite 增量雜湊快取。
         """
         self._mode = mode
         self._threshold = threshold
         self._hasher = hasher or ImageHasher()
+        self._hash_cache = hash_cache
         self._image_infos: list[ImageInfo] = []
         self._errors: list[tuple[Path, str]] = []
 
@@ -112,21 +124,24 @@ class ImageComparator:
         filepaths: list[Path],
         progress_callback: Optional[Callable] = None,
     ) -> list[ImageInfo]:
-        """計算所有檔案的雜湊值。
-
-        支援 Rust 批次平行處理（graceful fallback）。
-
-        Args:
-            filepaths: 圖片檔案路徑清單。
-            progress_callback: 進度回呼函式，接收 (current, total) 參數。
-
-        Returns:
-            已處理的 ImageInfo 清單。
-        """
+        """計算所有檔案的雜湊值（支援 SQLite 增量快取與 Rust 批次加速）。"""
         self._image_infos = []
         self._errors = []
         total = len(filepaths)
+        if total == 0:
+            return self._image_infos
 
+        if self._hash_cache is not None:
+            return self._process_files_with_cache(filepaths, progress_callback)
+
+        return self._compute_uncached_files(filepaths, progress_callback)
+
+    def _compute_uncached_files(
+        self,
+        filepaths: list[Path],
+        progress_callback: Optional[Callable] = None,
+    ) -> list[ImageInfo]:
+        total = len(filepaths)
         # Rust 批次加速路徑（檔案數 > 10 時才啟用，避免少量檔案的開銷）
         if _USE_RUST and total > 10:
             try:
@@ -157,6 +172,78 @@ class ImageComparator:
             if progress_callback:
                 progress_callback(i + 1, total)
 
+        return self._image_infos
+
+    def _process_files_with_cache(
+        self,
+        filepaths: list[Path],
+        progress_callback: Optional[Callable] = None,
+    ) -> list[ImageInfo]:
+        """優先由 SQLite 快取讀取未異動檔案的雜湊，僅計算未命中檔案。"""
+        assert self._hash_cache is not None
+        total = len(filepaths)
+        need_exact = self._mode in ("exact", "both")
+        need_similar = self._mode in ("similar", "both")
+        algo = self._hasher.algorithm
+        hash_size = self._hasher._hash_size
+
+        stats_map: dict[Path, tuple[str, int, int]] = {}
+        entries: list[tuple[str, int, int]] = []
+        for fp in filepaths:
+            try:
+                st = fp.stat()
+                key = HashCache.normalize_key(fp)
+                stats_map[fp] = (key, st.st_mtime_ns, st.st_size)
+                entries.append((key, st.st_mtime_ns, st.st_size))
+            except OSError:
+                continue
+
+        md5_hits = self._hash_cache.get_batch(entries, "md5", 0) if need_exact else {}
+        phash_hits = self._hash_cache.get_batch(entries, algo, hash_size) if need_similar else {}
+
+        cached_infos: list[ImageInfo] = []
+        missing_paths: list[Path] = []
+        for fp in filepaths:
+            meta = stats_map.get(fp)
+            if meta is None:
+                missing_paths.append(fp)
+                continue
+            key, _, _ = meta
+            md5_val = md5_hits.get(key) if need_exact else ""
+            phash_hex = phash_hits.get(key) if need_similar else ""
+            if (not need_exact or md5_val) and (not need_similar or phash_hex):
+                try:
+                    phash_obj = imagehash.hex_to_hash(phash_hex) if need_similar else None
+                    cached_infos.append(ImageInfo(fp, file_hash=md5_val, perceptual_hash=phash_obj))
+                    continue
+                except Exception:
+                    pass
+            missing_paths.append(fp)
+
+        cached_count = len(cached_infos)
+        if progress_callback and cached_count:
+            progress_callback(cached_count, total)
+
+        computed_infos: list[ImageInfo] = []
+        if missing_paths:
+            def _sub_progress(cur: int, _sub_total: int) -> None:
+                if progress_callback:
+                    progress_callback(min(total, cached_count + cur), total)
+
+            computed_infos = self._compute_uncached_files(missing_paths, _sub_progress)
+            new_records: list[tuple[str, int, int, str, int, str]] = []
+            for info in computed_infos:
+                meta = stats_map.get(info.filepath)
+                if meta is None:
+                    continue
+                key, mtime_ns, size = meta
+                if need_exact and info.file_hash:
+                    new_records.append((key, mtime_ns, size, "md5", 0, info.file_hash))
+                if need_similar and info.perceptual_hash is not None:
+                    new_records.append((key, mtime_ns, size, algo, hash_size, str(info.perceptual_hash)))
+            self._hash_cache.put_batch(new_records)
+
+        self._image_infos = cached_infos + computed_infos
         return self._image_infos
 
     def _process_files_rust(
