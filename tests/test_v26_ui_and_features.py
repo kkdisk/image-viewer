@@ -122,7 +122,7 @@ def test_main_window_startup_page_peek_and_double_click(qtbot, tmp_path):
 
         # 調整期間按住 '\' 暫時顯示原圖，放開後回到預覽
         window.brightness_slider.setValue(150)
-        window._on_fine_tune_slider_released()
+        window.ui_manager.on_fine_tune_slider_released()
         qtbot.waitUntil(lambda: not window.adjustments.worker.is_busy, timeout=4000)
         assert window.model.display_image is window.model.preview_image
 

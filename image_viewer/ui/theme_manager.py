@@ -260,6 +260,26 @@ class ThemeManager(QObject):
         }
         QPushButton#dangerBtn:hover { background-color: #d83b2a; }
         QPushButton#dangerBtn:disabled { background-color: #e6b8b3; color: #ffffff; }
+        QPushButton#quickFixBtn {
+            background-color: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: 5px 8px;
+        }
+        QPushButton#quickFixBtn:checked {
+            background-color: rgba(0, 120, 215, 0.14); border: 1.5px solid #0078d7; font-weight: bold;
+        }
+        QToolButton#styleCardBtn {
+            background-color: #f6f8fa; border: 1.5px solid #d0d7de; border-radius: 6px;
+            padding: 4px 2px 5px 2px; font-size: 11px;
+        }
+        QToolButton#styleCardBtn:checked {
+            background-color: rgba(0, 120, 215, 0.14); border: 2px solid #0078d7; font-weight: bold;
+        }
+        QPushButton#collapsibleHeader {
+            background-color: #f3f4f6; border: 1px solid #d0d7de; border-radius: 6px;
+            color: #1f2328; padding: 6px 10px; text-align: left; font-weight: bold;
+        }
+        QPushButton#collapsibleHeader:hover { background-color: #e9ecef; }
+        QPushButton#collapsibleHeader:checked { border-color: #0078d7; }
+        QFrame#adjustFooter { background-color: #f6f8fa; border-top: 1px solid #d0d7de; }
         """
 
     @staticmethod

@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from image_viewer.config import Config
 from image_viewer.core.editor_window import ImageEditorWindow
+from image_viewer.core.filter_presets import AdjustmentParams, apply_adjustment_pipeline
 from image_viewer.core.image_ops import build_fine_tune_effect, build_white_balance_effect
 
 
@@ -128,11 +129,11 @@ def test_undo_waits_for_effect_and_then_restores_image(window, qtbot):
 
 
 @pytest.mark.parametrize("slider_name,handler_name,value", [
-    ("brightness_slider", "_on_fine_tune_slider_released", 150),
-    ("contrast_slider", "_on_fine_tune_slider_released", 150),
-    ("saturation_slider", "_on_fine_tune_slider_released", 150),
-    ("temp_slider", "_on_white_balance_slider_released", 30),
-    ("tint_slider", "_on_white_balance_slider_released", 30),
+    ("brightness_slider", "on_fine_tune_slider_released", 150),
+    ("contrast_slider", "on_fine_tune_slider_released", 150),
+    ("saturation_slider", "on_fine_tune_slider_released", 150),
+    ("temp_slider", "on_white_balance_slider_released", 30),
+    ("tint_slider", "on_white_balance_slider_released", 30),
 ])
 def test_adjustment_returns_to_original(window, qtbot, slider_name, handler_name, value):
     source = Image.new("RGB", (8, 8), (80, 100, 120))
@@ -141,7 +142,7 @@ def test_adjustment_returns_to_original(window, qtbot, slider_name, handler_name
     window.model.load_new_image(source, "photo.png")
     slider = getattr(window, slider_name)
     neutral = slider.value()
-    handler = getattr(window, handler_name)
+    handler = getattr(window.ui_manager, handler_name)
     slider.setValue(value)
     handler()
     wait_effect(qtbot, window)
@@ -158,23 +159,28 @@ def test_white_balance_and_brightness_are_combined(window, qtbot):
     source = Image.new("RGB", (8, 8), (80, 100, 120))
     window.model.load_new_image(source.copy(), "photo.png")
     window.temp_slider.setValue(20)
-    window._on_white_balance_slider_released()
+    window.ui_manager.on_white_balance_slider_released()
     wait_effect(qtbot, window)
     window.brightness_slider.setValue(150)
-    window._on_fine_tune_slider_released()
+    window.ui_manager.on_fine_tune_slider_released()
     wait_effect(qtbot, window)
+    expected_fused = apply_adjustment_pipeline(source, AdjustmentParams(temp=20, brightness=1.5))
     balanced = build_white_balance_effect(20, 0)(source)
-    expected = build_fine_tune_effect(1.5, 1.0, 1.0)(balanced)
-    assert window.model.display_image.tobytes() == expected.tobytes()
+    expected_legacy = build_fine_tune_effect(1.5, 1.0, 1.0)(balanced)
+    assert window.model.display_image.tobytes() == expected_fused.tobytes()
+    actual_px = window.model.display_image.getpixel((0, 0))
+    legacy_px = expected_legacy.getpixel((0, 0))
+    assert max(abs(a - b) for a, b in zip(actual_px, legacy_px)) <= 1
     source.close()
+    expected_fused.close()
     balanced.close()
-    expected.close()
+    expected_legacy.close()
 
 
 def test_discrete_effect_commits_adjustment_and_undo_resets_baseline(window, qtbot):
     window.model.load_new_image(Image.new("RGB", (8, 8), (100, 100, 100)), "photo.png")
     window.brightness_slider.setValue(150)
-    window._on_fine_tune_slider_released()
+    window.ui_manager.on_fine_tune_slider_released()
     wait_effect(qtbot, window)
     window.apply_adjustments()
     window._apply_effect(lambda image: image.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
@@ -182,7 +188,7 @@ def test_discrete_effect_commits_adjustment_and_undo_resets_baseline(window, qtb
     assert window.brightness_slider.value() == 100
     assert window.model.image.getpixel((0, 0)) == (150, 150, 150)
     window.brightness_slider.setValue(120)
-    window._on_fine_tune_slider_released()
+    window.ui_manager.on_fine_tune_slider_released()
     wait_effect(qtbot, window)
     assert window.model.display_image.getpixel((0, 0)) == (180, 180, 180)
     window.apply_adjustments()
@@ -190,6 +196,6 @@ def test_discrete_effect_commits_adjustment_and_undo_resets_baseline(window, qtb
     assert window.brightness_slider.value() == 100
     assert window.model.image.getpixel((0, 0)) == (150, 150, 150)
     window.brightness_slider.setValue(120)
-    window._on_fine_tune_slider_released()
+    window.ui_manager.on_fine_tune_slider_released()
     wait_effect(qtbot, window)
     assert window.model.display_image.getpixel((0, 0)) == (180, 180, 180)

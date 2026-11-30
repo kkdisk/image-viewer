@@ -7,6 +7,7 @@
 mod hashing;
 mod comparison;
 mod image_ops;
+mod filters;
 
 use pyo3::prelude::*;
 
@@ -16,6 +17,8 @@ fn image_viewer_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Phase 1: 影像效果加速
     m.add_function(wrap_pyfunction!(image_ops::apply_white_balance, m)?)?;
     m.add_function(wrap_pyfunction!(image_ops::apply_fine_tune, m)?)?;
+    m.add_function(wrap_pyfunction!(filters::apply_color_pipeline, m)?)?;
+    m.add_function(wrap_pyfunction!(filters::apply_clarity_detail, m)?)?;
 
     // Phase 2: 雜湊計算
     m.add_function(wrap_pyfunction!(hashing::batch_md5, m)?)?;

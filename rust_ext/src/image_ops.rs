@@ -3,7 +3,7 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 
 /// 驗證影像緩衝區與通道參數，確保不會發生越界存取或除以零。
-fn validate_image_buffer(
+pub(crate) fn validate_image_buffer(
     image_bytes: &[u8],
     width: u32,
     height: u32,
@@ -32,20 +32,18 @@ fn validate_image_buffer(
     Ok(false)
 }
 
-/// 純 Rust 白平衡實作，供 PyO3 與單元測試共用。
+/// 純 Rust 白平衡實作（接收已持有之緩衝區就地修改，避免重複拷貝）。
 pub(crate) fn apply_white_balance_inner(
-    image_bytes: &[u8],
+    mut result: Vec<u8>,
     width: u32,
     height: u32,
     channels: usize,
     temp: i32,
     tint: i32,
 ) -> Result<Vec<u8>, String> {
-    if validate_image_buffer(image_bytes, width, height, channels)? {
+    if validate_image_buffer(&result, width, height, channels)? {
         return Ok(Vec::new());
     }
-
-    let mut result = image_bytes.to_vec();
 
     let temp_factor = temp as f32 / 100.0;
     let tint_factor = tint as f32 / 100.0;
@@ -77,9 +75,9 @@ pub(crate) fn apply_white_balance_inner(
     Ok(result)
 }
 
-/// 純 Rust 細部調整實作 (亮度、對比、飽和度)，供 PyO3 與單元測試共用。
+/// 純 Rust 細部調整實作 (亮度、對比、飽和度，接收已持有之緩衝區就地修改)。
 pub(crate) fn apply_fine_tune_inner(
-    image_bytes: &[u8],
+    mut result: Vec<u8>,
     width: u32,
     height: u32,
     channels: usize,
@@ -87,11 +85,9 @@ pub(crate) fn apply_fine_tune_inner(
     contrast: f32,
     saturation: f32,
 ) -> Result<Vec<u8>, String> {
-    if validate_image_buffer(image_bytes, width, height, channels)? {
+    if validate_image_buffer(&result, width, height, channels)? {
         return Ok(Vec::new());
     }
-
-    let mut result = image_bytes.to_vec();
 
     // 如果所有因子都接近 1.0，直接回傳
     if (brightness - 1.0).abs() < 1e-4
@@ -105,7 +101,7 @@ pub(crate) fn apply_fine_tune_inner(
     // 使用 BT.601 權重：L = 0.299*R + 0.587*G + 0.114*B
     let mut mean_l_val = 127.5; // 預設值，若對比度要調整才去精算
     if (contrast - 1.0).abs() >= 1e-4 {
-        let total_l: f64 = image_bytes
+        let total_l: f64 = result
             .par_chunks_exact(channels)
             .map(|p| {
                 let r = p[0] as f64 * brightness as f64;
@@ -167,7 +163,7 @@ pub fn apply_white_balance(
     tint: i32,
 ) -> PyResult<Vec<u8>> {
     let owned = image_bytes.to_vec();
-    py.detach(move || apply_white_balance_inner(&owned, width, height, channels, temp, tint))
+    py.detach(move || apply_white_balance_inner(owned, width, height, channels, temp, tint))
         .map_err(PyValueError::new_err)
 }
 
@@ -188,7 +184,7 @@ pub fn apply_fine_tune(
     let owned = image_bytes.to_vec();
     py.detach(move || {
         apply_fine_tune_inner(
-            &owned,
+            owned,
             width,
             height,
             channels,
@@ -207,10 +203,10 @@ mod tests {
     #[test]
     fn test_white_balance_neutral_and_warm() {
         let pixels = vec![100, 120, 140, 200];
-        let neutral = apply_white_balance_inner(&pixels, 1, 1, 4, 0, 0).unwrap();
+        let neutral = apply_white_balance_inner(pixels.clone(), 1, 1, 4, 0, 0).unwrap();
         assert_eq!(neutral, pixels);
 
-        let warm = apply_white_balance_inner(&pixels, 1, 1, 4, 50, 0).unwrap();
+        let warm = apply_white_balance_inner(pixels.clone(), 1, 1, 4, 50, 0).unwrap();
         assert!(warm[0] > pixels[0]);
         assert!(warm[2] < pixels[2]);
         assert_eq!(warm[3], 200);
@@ -219,13 +215,13 @@ mod tests {
     #[test]
     fn test_fine_tune_identity_and_scaling() {
         let pixels = vec![100, 80, 60, 42, 50, 40, 30, 99];
-        let identity = apply_fine_tune_inner(&pixels, 2, 1, 4, 1.0, 1.0, 1.0).unwrap();
+        let identity = apply_fine_tune_inner(pixels.clone(), 2, 1, 4, 1.0, 1.0, 1.0).unwrap();
         assert_eq!(identity, pixels);
 
-        let brighter = apply_fine_tune_inner(&pixels, 2, 1, 4, 1.5, 1.0, 1.0).unwrap();
+        let brighter = apply_fine_tune_inner(pixels.clone(), 2, 1, 4, 1.5, 1.0, 1.0).unwrap();
         assert_eq!(brighter, vec![150, 120, 90, 42, 75, 60, 45, 99]);
 
-        let contrasted = apply_fine_tune_inner(&pixels, 2, 1, 4, 1.0, 1.5, 0.8).unwrap();
+        let contrasted = apply_fine_tune_inner(pixels.clone(), 2, 1, 4, 1.0, 1.5, 0.8).unwrap();
         assert_eq!(contrasted.len(), pixels.len());
         assert_eq!(contrasted[3], 42);
         assert_eq!(contrasted[7], 99);
@@ -233,12 +229,12 @@ mod tests {
 
     #[test]
     fn test_validation_rejects_invalid_inputs() {
-        assert!(apply_white_balance_inner(&[1, 2], 1, 1, 2, 0, 0).is_err());
-        assert!(apply_fine_tune_inner(&[1, 2], 1, 1, 2, 1.0, 1.0, 1.0).is_err());
-        assert!(apply_white_balance_inner(&[1, 2, 3], 2, 2, 3, 0, 0).is_err());
-        assert!(apply_fine_tune_inner(&[1, 2, 3], 0, 0, 3, 1.0, 1.5, 1.0).is_err());
+        assert!(apply_white_balance_inner(vec![1, 2], 1, 1, 2, 0, 0).is_err());
+        assert!(apply_fine_tune_inner(vec![1, 2], 1, 1, 2, 1.0, 1.0, 1.0).is_err());
+        assert!(apply_white_balance_inner(vec![1, 2, 3], 2, 2, 3, 0, 0).is_err());
+        assert!(apply_fine_tune_inner(vec![1, 2, 3], 0, 0, 3, 1.0, 1.5, 1.0).is_err());
         assert_eq!(
-            apply_fine_tune_inner(&[], 0, 0, 4, 1.0, 1.5, 1.0).unwrap(),
+            apply_fine_tune_inner(Vec::new(), 0, 0, 4, 1.0, 1.5, 1.0).unwrap(),
             Vec::<u8>::new()
         );
     }

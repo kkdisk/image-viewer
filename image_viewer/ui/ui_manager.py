@@ -5,36 +5,27 @@ from typing import Any, Callable, Optional
 from PIL import Image, ImageOps, ImageFilter
 
 from PyQt6.QtWidgets import (
-    QDockWidget, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QDockWidget, QFrame, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QMessageBox, QPushButton, QScrollArea,
     QSizePolicy, QSlider, QStackedWidget, QTabWidget, QToolButton,
     QVBoxLayout, QWidget, QDoubleSpinBox, QFormLayout,
 )
 from PyQt6.QtMultimediaWidgets import QVideoWidget
 from PyQt6.QtGui import QAction, QIcon
-from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtCore import QSize, Qt, QTimer
 
 from image_viewer.config import Config, LANCZOS_RESAMPLE
 from image_viewer.core.filmstrip_controller import FILMSTRIP_CARD_SIZE
+from image_viewer.core.filter_presets import AdjustmentParams
+from image_viewer.core.image_ops import compute_fine_tune_factors
 from image_viewer.ui.batch_convert_dialog import BatchConvertDialog
 from image_viewer.ui.comparison_view import ComparisonView
 from image_viewer.ui.crop_dialog import CropDialog
+from image_viewer.ui.filter_panel import FilterPanel
 from image_viewer.ui.icons import create_app_icon, create_icon
 from image_viewer.ui.info_panel import InfoInspectorPanel, format_readable_file_size
-from image_viewer.ui.widgets import HistogramWidget, ResettableSlider, ResizeDialog
+from image_viewer.ui.widgets import CollapsibleSection, HistogramWidget, ResettableSlider, ResizeDialog
 from image_viewer.utils.decorators import requires_image
-
-
-def _apply_auto_contrast(img: Image.Image) -> Image.Image:
-    """套用自動對比並保留原圖透明通道。"""
-    rgb = ImageOps.autocontrast(img.convert("RGB"), cutoff=1)
-    try:
-        out = rgb.convert("RGBA")
-        if img.mode == "RGBA":
-            out.putalpha(img.getchannel("A"))
-        return out
-    finally:
-        rgb.close()
 
 
 class UIManager:
@@ -238,6 +229,20 @@ class UIManager:
             self.win.flip_vertical_action,
         ])
 
+        self.win.legacy_filters_menu = edit_menu.addMenu("舊版濾鏡")
+        legacy_configs = [
+            ("反轉圖片", lambda img: ImageOps.invert(img.convert("RGB")).convert("RGBA")),
+            ("轉為灰階", lambda img: img.convert("L").convert("RGBA")),
+            ("模糊", lambda img: img.filter(ImageFilter.GaussianBlur(radius=self.config.BLUR_RADIUS))),
+            ("銳化", lambda img: img.filter(ImageFilter.SHARPEN)),
+            ("懷舊", lambda img: ImageOps.colorize(img.convert("L"), "#704214", "#C0A080").convert("RGBA")),
+        ]
+        self.win.legacy_filter_actions = []
+        for title, func in legacy_configs:
+            action = self._create_action(title, "", None, lambda _checked=False, f=func: self.win._apply_effect(f))
+            self.win.legacy_filters_menu.addAction(action)
+            self.win.legacy_filter_actions.append(action)
+
         view_menu = mb.addMenu("&檢視")
         view_menu.addActions([
             self.win.zoom_in_action,
@@ -340,14 +345,8 @@ class UIManager:
         self.win.inspector_tabs = QTabWidget()
         self.win.inspector_tabs.setObjectName("inspectorTabs")
 
-        adjust_scroll = QScrollArea()
-        adjust_scroll.setObjectName("inspectorScroll")
-        adjust_scroll.setWidgetResizable(True)
-        adjust_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        adjust_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.win.adjustments_panel = self._create_effects_panel()
-        adjust_scroll.setWidget(self.win.adjustments_panel)
-        self.win.inspector_tabs.addTab(adjust_scroll, "調整")
+        self.win.inspector_tabs.addTab(self.win.adjustments_panel, "調整")
 
         self.win.info_panel = InfoInspectorPanel()
         self.win.exif_tree = self.win.info_panel.exif_tree
@@ -363,6 +362,8 @@ class UIManager:
         self.win.inspector_dock.visibilityChanged.connect(
             lambda vis: self._sync_toggle_action(self.win.toggle_inspector_action, vis)
         )
+        self.win.model.image_loaded.connect(self._rebuild_filter_thumbnails)
+        self.win.model.image_cleared.connect(self._clear_filter_thumbnails)
         # 相容既有屬性別名
         self.win.effects_dock = self.win.inspector_dock
         self.win.exif_dock = self.win.inspector_dock
@@ -420,6 +421,7 @@ class UIManager:
             self.win.flip_horizontal_action,
             self.win.flip_vertical_action,
             self.win.toggle_magnifier_action,
+            *getattr(self.win, "legacy_filter_actions", []),
         ]
         busy = self.win.effect_controller.is_busy or self.win._pending_image_path is not None
         adjusting = self.win.adjustments.active
@@ -447,6 +449,87 @@ class UIManager:
             self.win.adjustments_panel.setEnabled(has_image and not busy)
         if hasattr(self.win, 'magnifier_factor_spinbox'):
             self.win.magnifier_factor_spinbox.setEnabled(has_image and self.win.magnifier_enabled)
+
+    def _on_manual_section_toggled(self, expanded: bool) -> None:
+        if expanded:
+            QTimer.singleShot(0, self._scroll_manual_section_into_view)
+
+    def _scroll_manual_section_into_view(self) -> None:
+        scroll_area = getattr(self.win, "adjustments_scroll_area", None)
+        target = getattr(self.win, "white_balance_group", None)
+        if scroll_area is not None and target is not None:
+            scroll_area.ensureWidgetVisible(target, 0, 12)
+
+    def _sync_manual_adjust_badge(self) -> None:
+        section = getattr(self.win, "manual_adjust_section", None)
+        if section is None or not hasattr(self.win, "temp_slider"):
+            return
+        adj_default = self.config.ADJUSTMENT_DEFAULT
+        modified = (
+            self.win.temp_slider.value() != 0
+            or self.win.tint_slider.value() != 0
+            or self.win.brightness_slider.value() != adj_default
+            or self.win.contrast_slider.value() != adj_default
+            or self.win.saturation_slider.value() != adj_default
+        )
+        section.set_badge_text("已調整" if modified else "")
+
+    @requires_image
+    def on_white_balance_slider_released(self) -> None:
+        if self.win.model.has_base_image:
+            self._sync_manual_adjust_badge()
+            self.apply_adjustments_preview()
+
+    @requires_image
+    def on_fine_tune_slider_released(self) -> None:
+        if self.win.model.has_base_image:
+            self._sync_manual_adjust_badge()
+            self.apply_adjustments_preview()
+
+    def _rebuild_filter_thumbnails(self) -> None:
+        if hasattr(self.win, "filter_panel"):
+            self.win.filter_panel.rebuild_thumbnails(self.win.model.image)
+        if hasattr(self.win, "adjustments"):
+            self.update_ui_state()
+
+    def _clear_filter_thumbnails(self) -> None:
+        if hasattr(self.win, "filter_panel"):
+            self.win.filter_panel.clear_thumbnails()
+        if hasattr(self.win, "adjustments"):
+            self.update_ui_state()
+
+    def collect_adjustment_params(self) -> AdjustmentParams:
+        brightness, contrast, saturation = compute_fine_tune_factors(
+            self.win.brightness_slider.value(),
+            self.win.contrast_slider.value(),
+            self.win.saturation_slider.value(),
+            self.config.ADJUSTMENT_DEFAULT,
+            self.config.ADJUSTMENT_RANGE[1],
+        )
+        filter_state = (
+            self.win.filter_panel.get_filter_state()
+            if hasattr(self.win, "filter_panel")
+            else {}
+        )
+        return AdjustmentParams(
+            temp=self.win.temp_slider.value(),
+            tint=self.win.tint_slider.value(),
+            brightness=brightness,
+            contrast=contrast,
+            saturation=saturation,
+            auto_enhance=bool(filter_state.get("auto_enhance", False)),
+            auto_contrast=bool(filter_state.get("auto_contrast", False)),
+            auto_wb=bool(filter_state.get("auto_wb", False)),
+            clarity=bool(filter_state.get("clarity", False)),
+            style_id=filter_state.get("style_id"),
+            style_strength=int(filter_state.get("style_strength", 80)),
+        )
+
+    def apply_adjustments_preview(self) -> None:
+        if self.win.model.image is None or self.win.effect_controller.is_busy or self.win._pending_image_path is not None:
+            return
+        self.win.animation_controller.pause()
+        self.win.adjustments.preview(self.collect_adjustment_params())
 
     def reset_adjustment_sliders(self):
         if not hasattr(self.win, 'temp_slider'):
@@ -478,6 +561,10 @@ class UIManager:
 
         for slider in sliders:
             slider.blockSignals(False)
+
+        if hasattr(self.win, 'filter_panel'):
+            self.win.filter_panel.reset()
+        self._sync_manual_adjust_badge()
 
     def _create_action(
         self,
@@ -523,33 +610,61 @@ class UIManager:
 
     def _create_effects_panel(self) -> QWidget:
         panel = QWidget()
-        layout = QVBoxLayout(panel)
+        root_layout = QVBoxLayout(panel)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        adjust_scroll = QScrollArea()
+        adjust_scroll.setObjectName("inspectorScroll")
+        adjust_scroll.setWidgetResizable(True)
+        adjust_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        adjust_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.win.adjustments_scroll_area = adjust_scroll
+
+        scroll_content = QWidget()
+        layout = QVBoxLayout(scroll_content)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
         self.win.histogram_widget = HistogramWidget(self.config)
         layout.addWidget(self.win.histogram_widget)
 
+        self.win.filter_panel = FilterPanel(self.config)
+        self.win.filter_panel.filter_changed.connect(self.apply_adjustments_preview)
+        layout.addWidget(self.win.filter_panel)
+
         self.win.fine_tune_group = self._create_slider_group(
             "細緻調整",
-            [("亮度", "brightness", self.win._on_fine_tune_slider_released),
-             ("對比", "contrast", self.win._on_fine_tune_slider_released),
-             ("飽和", "saturation", self.win._on_fine_tune_slider_released)],
+            [("亮度", "brightness", self.on_fine_tune_slider_released),
+             ("對比", "contrast", self.on_fine_tune_slider_released),
+             ("飽和", "saturation", self.on_fine_tune_slider_released)],
             range=self.config.ADJUSTMENT_RANGE,
             default=self.config.ADJUSTMENT_DEFAULT,
             suffix="%",
         )
-        layout.addWidget(self.win.fine_tune_group)
-
         self.win.white_balance_group = self._create_slider_group(
             "白平衡",
-            [("色溫", "temp", self.win._on_white_balance_slider_released),
-             ("色調", "tint", self.win._on_white_balance_slider_released)],
+            [("色溫", "temp", self.on_white_balance_slider_released),
+             ("色調", "tint", self.on_white_balance_slider_released)],
             range=self.config.WHITE_BALANCE_TEMP_RANGE,
             default=0,
         )
-        layout.addWidget(self.win.white_balance_group)
+        self.win.manual_adjust_section = CollapsibleSection("細緻調整與白平衡", expanded=False)
+        self.win.manual_adjust_section.add_widget(self.win.fine_tune_group)
+        self.win.manual_adjust_section.add_widget(self.win.white_balance_group)
+        self.win.manual_adjust_section.toggled.connect(self._on_manual_section_toggled)
+        layout.addWidget(self.win.manual_adjust_section)
+
+        adjust_scroll.setWidget(scroll_content)
+        root_layout.addWidget(adjust_scroll, 1)
+
+        footer = QFrame()
+        footer.setObjectName("adjustFooter")
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(8, 8, 8, 8)
+        footer_layout.setSpacing(6)
+        self.win.adjustments_footer = footer
 
         buttons = QHBoxLayout()
         for name, title, callback in [
@@ -563,33 +678,16 @@ class UIManager:
             button.clicked.connect(callback)
             setattr(self.win, name, button)
             buttons.addWidget(button)
-        layout.addLayout(buttons)
+        footer_layout.addLayout(buttons)
 
         self.win.peek_original_button = QPushButton(create_icon("eye"), "按住看原圖 (\\)")
         self.win.peek_original_button.setObjectName("secondaryBtn")
         self.win.peek_original_button.setToolTip("按住此按鈕或反斜線鍵 \\ 可暫時檢視調整前原圖")
         self.win.peek_original_button.pressed.connect(lambda: self.win.model.set_peek_original(True))
         self.win.peek_original_button.released.connect(lambda: self.win.model.set_peek_original(False))
-        layout.addWidget(self.win.peek_original_button)
+        footer_layout.addWidget(self.win.peek_original_button)
 
-        filters_group = QGroupBox("濾鏡")
-        filters_layout = QGridLayout(filters_group)
-        filters_layout.setSpacing(6)
-        effect_configs = [
-            {"name": "自動對比", "func": _apply_auto_contrast},
-            {"name": "反轉圖片", "func": lambda img: ImageOps.invert(img.convert("RGB")).convert("RGBA")},
-            {"name": "轉為灰階", "func": lambda img: img.convert("L").convert("RGBA")},
-            {"name": "模糊", "func": lambda img: img.filter(ImageFilter.GaussianBlur(radius=self.config.BLUR_RADIUS))},
-            {"name": "銳化", "func": lambda img: img.filter(ImageFilter.SHARPEN)},
-            {"name": "懷舊", "func": lambda img: ImageOps.colorize(
-                img.convert("L"), "#704214", "#C0A080").convert("RGBA")},
-        ]
-        for idx, config in enumerate(effect_configs):
-            btn = QPushButton(config["name"])
-            btn.clicked.connect(lambda _, f=config["func"]: self.win._apply_effect(f))
-            row, col = divmod(idx, 2)
-            filters_layout.addWidget(btn, row, col)
-        layout.addWidget(filters_group)
+        root_layout.addWidget(footer)
         return panel
 
     def _create_slider_group(self, title, sliders_config, range, default, suffix=""):

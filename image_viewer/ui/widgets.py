@@ -6,7 +6,7 @@ from PIL.ImageQt import ImageQt
 
 from PyQt6.QtWidgets import (
     QWidget, QDialog, QSpinBox, QCheckBox, QFormLayout, QVBoxLayout,
-    QDialogButtonBox, QLabel, QSlider, QSizePolicy
+    QDialogButtonBox, QLabel, QSlider, QSizePolicy, QPushButton,
 )
 from PyQt6.QtGui import (
     QPainter, QPen, QColor, QFont, QPixmap, QBrush, QPainterPath
@@ -39,14 +39,79 @@ class ResettableSlider(QSlider):
         super().mouseDoubleClickEvent(event)
 
 
+class CollapsibleSection(QWidget):
+    """可點擊標題展開／收合的容器區塊，支援顯示狀態提示標籤。"""
+
+    toggled = pyqtSignal(bool)
+
+    def __init__(
+        self,
+        title: str,
+        expanded: bool = False,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._base_title = title
+        self._badge_text = ""
+        self._expanded: Optional[bool] = None
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(6)
+
+        self.header_button = QPushButton()
+        self.header_button.setObjectName("collapsibleHeader")
+        self.header_button.setCheckable(True)
+        self.header_button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.header_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.header_button.toggled.connect(self.set_expanded)
+        root.addWidget(self.header_button)
+
+        self.content_widget = QWidget()
+        self.content_layout = QVBoxLayout(self.content_widget)
+        self.content_layout.setContentsMargins(0, 0, 0, 0)
+        self.content_layout.setSpacing(8)
+        root.addWidget(self.content_widget)
+
+        self.set_expanded(expanded)
+
+    def _refresh_header_text(self) -> None:
+        arrow = "▾" if self.is_expanded() else "▸"
+        suffix = f" · {self._badge_text}" if self._badge_text else ""
+        self.header_button.setText(f"{arrow} {self._base_title}{suffix}")
+
+    def is_expanded(self) -> bool:
+        return self.header_button.isChecked()
+
+    def set_expanded(self, expanded: bool) -> None:
+        flag = bool(expanded)
+        prev = self._expanded
+        self._expanded = flag
+        if self.header_button.isChecked() != flag:
+            self.header_button.blockSignals(True)
+            self.header_button.setChecked(flag)
+            self.header_button.blockSignals(False)
+        self.content_widget.setVisible(flag)
+        self._refresh_header_text()
+        if prev is not None and prev != flag:
+            self.toggled.emit(flag)
+
+    def set_badge_text(self, text: str) -> None:
+        self._badge_text = text.strip()
+        self._refresh_header_text()
+
+    def add_widget(self, widget: QWidget) -> None:
+        self.content_layout.addWidget(widget)
+
+
 class HistogramWidget(QWidget):
     """繪製柔化曲線與 99% 百分位抗尖峰縮放的直方圖元件。"""
 
     def __init__(self, config: Config, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.config = config
-        self.setMinimumHeight(112)
-        self.setMaximumHeight(128)
+        self.setMinimumHeight(88)
+        self.setMaximumHeight(96)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.hist_data: Dict[str, List[int]] = {'r': [], 'g': [], 'b': [], 'lum': []}
         self.max_val = 1

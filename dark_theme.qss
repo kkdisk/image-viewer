@@ -580,3 +580,62 @@ QTreeView::indicator:checked {
     background-color: #0078d7;
     border: 1.5px solid #3898ec;
 }
+
+/* === Filter Panel (v2.9.0) === */
+QPushButton#quickFixBtn {
+    background-color: #2f3238;
+    border: 1px solid #444852;
+    color: #e6e8ec;
+    padding: 5px 8px;
+    border-radius: 6px;
+    font-weight: 500;
+}
+QPushButton#quickFixBtn:hover {
+    background-color: #3b3f47;
+    border-color: #5a606d;
+}
+QPushButton#quickFixBtn:checked {
+    background-color: rgba(0, 120, 215, 0.24);
+    border: 1.5px solid #3898ec;
+    color: #ffffff;
+    font-weight: bold;
+}
+QToolButton#styleCardBtn {
+    background-color: #25272b;
+    border: 1.5px solid #353840;
+    border-radius: 6px;
+    padding: 4px 2px 5px 2px;
+    color: #dcdcdc;
+    font-size: 11px;
+}
+QToolButton#styleCardBtn:hover {
+    background-color: #2f3238;
+    border-color: #5a606d;
+}
+QToolButton#styleCardBtn:checked {
+    background-color: rgba(0, 120, 215, 0.20);
+    border: 2px solid #3898ec;
+    color: #ffffff;
+    font-weight: bold;
+}
+QPushButton#collapsibleHeader {
+    background-color: #282a30;
+    border: 1px solid #383a42;
+    border-radius: 6px;
+    color: #e0e2e6;
+    padding: 6px 10px;
+    text-align: left;
+    font-weight: bold;
+}
+QPushButton#collapsibleHeader:hover {
+    background-color: #32353d;
+    border-color: #4f5461;
+}
+QPushButton#collapsibleHeader:checked {
+    border-color: #3898ec;
+    color: #ffffff;
+}
+QFrame#adjustFooter {
+    background-color: #24262b;
+    border-top: 1px solid #383a42;
+}

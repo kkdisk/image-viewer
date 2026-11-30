@@ -87,14 +87,12 @@ def test_cancel_invalidates_queued_result(editor, qtbot, monkeypatch):
     started, release = threading.Event(), threading.Event()
     import image_viewer.core.adjustment_controller as module
 
-    def build(*args):
-        def render(image):
-            started.set()
-            release.wait(5)
-            return Image.new("RGBA", image.size, "red")
-        return render
+    def slow_pipeline(image, params, **kwargs):
+        started.set()
+        release.wait(5)
+        return Image.new("RGBA", image.size, "red")
 
-    monkeypatch.setattr(module, "build_fine_tune_effect", build)
+    monkeypatch.setattr(module, "apply_adjustment_pipeline", slow_pipeline)
     try:
         controller.preview((0, 0, 1.5, 1, 1))
         qtbot.waitUntil(started.is_set)
@@ -120,12 +118,10 @@ def test_preview_failure_keeps_committed_image_and_allows_cancel(editor, qtbot, 
     model, controller = editor
     import image_viewer.core.adjustment_controller as module
 
-    def build(*args):
-        def fail(image):
-            raise ValueError("failed preview")
-        return fail
+    def failing_pipeline(image, params, **kwargs):
+        raise ValueError("failed preview")
 
-    monkeypatch.setattr(module, "build_fine_tune_effect", build)
+    monkeypatch.setattr(module, "apply_adjustment_pipeline", failing_pipeline)
     with qtbot.waitSignal(controller.error_occurred):
         controller.preview((0, 0, 1.5, 1, 1))
     wait(qtbot, controller)

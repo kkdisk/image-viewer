@@ -195,7 +195,7 @@ def test_close_closes_duplicate_checker_window(window):
 
 def test_magnifier_uses_preview_image_and_updates_factor(window, qtbot):
     window.brightness_slider.setValue(150)
-    window._on_fine_tune_slider_released()
+    window.ui_manager.on_fine_tune_slider_released()
     qtbot.waitUntil(lambda: not window.adjustments.worker.is_busy, timeout=3000)
     window.toggle_magnifier(True)
     assert window.magnifier_window._source_image is window.model.display_image
@@ -224,7 +224,7 @@ def test_reset_adjustments_does_not_activate_when_idle_and_cancels_when_active(w
     assert not window.adjustments.worker.is_busy
 
     window.brightness_slider.setValue(150)
-    window._on_fine_tune_slider_released()
+    window.ui_manager.on_fine_tune_slider_released()
     qtbot.waitUntil(lambda: not window.adjustments.worker.is_busy, timeout=3000)
     assert window.adjustments.active
     window.reset_adjustments()

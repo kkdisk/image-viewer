@@ -20,7 +20,7 @@ def window(qtbot):
 
 def preview(window, qtbot):
     window.brightness_slider.setValue(150)
-    window._on_fine_tune_slider_released()
+    window.ui_manager.on_fine_tune_slider_released()
     qtbot.waitUntil(lambda: not window.adjustments.worker.is_busy)
 
 
@@ -64,7 +64,7 @@ def test_save_resolves_preview(window, qtbot, tmp_path, monkeypatch, answer):
 def test_apply_during_render_uses_modal_completion(window, qtbot, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Apply)
     window.brightness_slider.setValue(150)
-    window._on_fine_tune_slider_released()
+    window.ui_manager.on_fine_tune_slider_released()
     assert window._resolve_adjustments()
     assert window.model.image.getpixel((0, 0)) == (150, 120, 90, 42)
     assert len(window.model.undo_stack) == 1

@@ -25,11 +25,10 @@ from image_viewer.core.exif_utils import ExifDecoder
 from image_viewer.core.pixmap_cache import PixmapCache
 from image_viewer.core.preferences import UserPreferences
 from image_viewer.core.image_save import atomic_save
-from image_viewer.core.image_ops import normalize_and_validate_image_path, compute_fine_tune_factors, parse_zoom_input
+from image_viewer.core.image_ops import normalize_and_validate_image_path, parse_zoom_input
 from image_viewer.ui.ui_manager import UIManager
 from image_viewer.ui.theme_manager import ThemeManager
 from image_viewer.ui.widgets import MagnifierWindow
-from image_viewer.utils.decorators import requires_image
 from image_viewer.core.image_model import ImageModel
 from image_viewer.core.media_types import MediaKind, classify_media_path, first_supported_file
 from image_viewer.core.animation_controller import AnimationController
@@ -853,26 +852,6 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
             self.magnifier_window.set_magnifier_params(self.model.display_image, self.model.scale, value)
             if self.image_label.underMouse():
                 self.update_magnifier_position_and_content(self.image_label.mapFromGlobal(QCursor.pos()))
-
-    @requires_image
-    def _on_white_balance_slider_released(self):
-        if self.model.has_base_image:
-            self._apply_adjustments()
-
-    @requires_image
-    def _on_fine_tune_slider_released(self):
-        if self.model.has_base_image:
-            self._apply_adjustments()
-
-    def _apply_adjustments(self):
-        if self.model.image is None or self.effect_controller.is_busy or self._pending_image_path is not None:
-            return
-        self.animation_controller.pause()
-        factors = compute_fine_tune_factors(
-            self.brightness_slider.value(), self.contrast_slider.value(), self.saturation_slider.value(),
-            self.config.ADJUSTMENT_DEFAULT, self.config.ADJUSTMENT_RANGE[1],
-        )
-        self.adjustments.preview((self.temp_slider.value(), self.tint_slider.value(), *factors))
 
     def _adjustment_state_changed(self):
         if not self.adjustments.active:

@@ -10,13 +10,13 @@ from image_viewer.config import Config
 from image_viewer.core.editor_window import ImageEditorWindow
 from image_viewer.core.exif_utils import ExifDecoder
 from image_viewer.core.filmstrip_controller import FILMSTRIP_CARD_SIZE, render_thumbnail_card
+from image_viewer.core.filter_presets import AdjustmentParams, apply_adjustment_pipeline
 from image_viewer.core.preferences import UserPreferences
 from image_viewer.ui.info_panel import (
     InfoInspectorPanel,
     build_summary_rows,
     format_exif_tag_value,
 )
-from image_viewer.ui.ui_manager import _apply_auto_contrast
 from image_viewer.ui.widgets import HistogramWidget, ResettableSlider
 
 
@@ -100,13 +100,18 @@ def test_histogram_p99_prevents_spike_crush_and_resettable_slider(qtbot):
 
 
 def test_autocontrast_preserves_alpha_channel():
+    # 建立有效對比範圍 [60..140]（>= 16 階）的半透明圖，驗證拉伸與 Alpha 完整保留
     src = Image.new("RGBA", (32, 32), (60, 100, 140, 128))
-    src.putpixel((0, 0), (20, 20, 20, 255))
-    src.putpixel((31, 31), (220, 220, 220, 0))
-    out = _apply_auto_contrast(src)
+    for y in range(32):
+        for x in range(32):
+            val = 60 + ((x + y) * 80) // 62
+            alpha = 0 if (x == 31 and y == 31) else 128
+            src.putpixel((x, y), (val, val + 10, min(200, val + 20), alpha))
+    out = apply_adjustment_pipeline(src, AdjustmentParams(auto_contrast=True))
     assert out.mode == "RGBA"
     assert out.getpixel((10, 10))[3] == 128
     assert out.getpixel((31, 31))[3] == 0
+    assert out.getpixel((0, 0))[:3] != src.getpixel((0, 0))[:3]
 
 
 def test_info_panel_filters_noisy_tags_and_searches(qtbot, tmp_path):

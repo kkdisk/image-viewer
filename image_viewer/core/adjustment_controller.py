@@ -1,11 +1,19 @@
 """調整預覽與正式編輯分離，僅在套用成功時建立歷史。"""
 
-from PIL import ImageChops
+import threading
+from typing import Dict, Optional, Tuple
+
+from PIL import Image, ImageChops
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QMessageBox, QProgressDialog
 
 from image_viewer.core.effect_controller import EffectController
-from image_viewer.core.image_ops import build_fine_tune_effect, build_white_balance_effect
+from image_viewer.core.filter_presets import (
+    AdjustmentParams,
+    apply_adjustment_pipeline,
+    apply_clarity,
+    compute_quick_fix_stage,
+)
 
 
 class AdjustmentController(QObject):
@@ -27,43 +35,101 @@ class AdjustmentController(QObject):
         self.version = -1
         self._in_flight_parameters = None
         self._rendered_parameters = None
+        self._cache_lock = threading.Lock()
+        self._cache_version = -1
+        self._clarity_cache: Optional[Image.Image] = None
+        self._quick_fix_cache: Dict[Tuple[bool, bool, bool], Tuple[bytes, float]] = {}
+
+    def _reset_stage_cache(self, version: int = -1) -> None:
+        """安全關閉並清空 Stage A 自動統計與清晰度快取。"""
+        with self._cache_lock:
+            if self._clarity_cache is not None:
+                try:
+                    self._clarity_cache.close()
+                except Exception:
+                    pass
+                self._clarity_cache = None
+            self._quick_fix_cache.clear()
+            self._cache_version = version
 
     def preview(self, parameters):
         if self.model.image is None or self.applying:
             return
+        coerced = AdjustmentParams.coerce(parameters)
+        if self._cache_version != self.model.document_version:
+            self._reset_stage_cache(self.model.document_version)
         self.active = True
         self.ready = False
         self.version = self.model.document_version
-        self.pending = tuple(parameters)
+        self.pending = coerced
         self._rendered_parameters = None
         self.worker.invalidate()
         self._start_pending()
         self.changed.emit()
 
+    def _get_or_compute_quick_fix(
+        self,
+        image: Image.Image,
+        params: AdjustmentParams,
+        expected_version: int,
+    ) -> Tuple[bytes, float]:
+        quick_key = (params.auto_enhance, params.auto_contrast, params.auto_wb)
+        with self._cache_lock:
+            if self._cache_version == expected_version and quick_key in self._quick_fix_cache:
+                return self._quick_fix_cache[quick_key]
+        computed = compute_quick_fix_stage(image, params)
+        with self._cache_lock:
+            if self._cache_version == expected_version:
+                self._quick_fix_cache[quick_key] = computed
+        return computed
+
+    def _get_or_compute_clarity(
+        self,
+        image: Image.Image,
+        expected_version: int,
+    ) -> Image.Image:
+        with self._cache_lock:
+            if self._cache_version == expected_version and self._clarity_cache is not None:
+                return self._clarity_cache.copy()
+        computed = apply_clarity(image)
+        with self._cache_lock:
+            if self._cache_version == expected_version and self._clarity_cache is None:
+                self._clarity_cache = computed.copy()
+        return computed
+
+    def _render_adjustment(
+        self,
+        image: Image.Image,
+        params: AdjustmentParams,
+        expected_version: int,
+    ) -> Image.Image:
+        quick_lut, quick_sat = self._get_or_compute_quick_fix(image, params, expected_version)
+        clarity_img = self._get_or_compute_clarity(image, expected_version) if params.clarity else None
+        try:
+            result = apply_adjustment_pipeline(
+                image,
+                params,
+                quick_lut=quick_lut,
+                quick_sat=quick_sat,
+                clarity_image=clarity_img,
+            )
+            if image.mode == "RGBA" and result.mode == "RGBA":
+                result.putalpha(image.getchannel("A"))
+            result.info.update(image.info)
+            return result
+        finally:
+            if clarity_img is not None:
+                clarity_img.close()
+
     def _start_pending(self):
         if self.worker.is_busy or self.pending is None:
             return
-        params = self.pending
+        params = AdjustmentParams.coerce(self.pending)
         self._in_flight_parameters = params
-        temp, tint, brightness, contrast, saturation = params
         self.pending = None
-        balance = build_white_balance_effect(temp, tint)
-        fine = build_fine_tune_effect(brightness, contrast, saturation)
-
-        def render(image):
-            balanced = balance(image) if temp or tint else image.copy()
-            try:
-                result = fine(balanced)
-                # 白平衡只處理色彩，透明度始終沿用基準圖。
-                if image.mode == "RGBA":
-                    result.putalpha(image.getchannel("A"))
-                result.info.update(image.info)
-                return result
-            finally:
-                balanced.close()
-
+        expected_version = self.version
         source = self.model.image.copy()
-        if not self.worker.start(source, render):
+        if not self.worker.start(source, lambda img: self._render_adjustment(img, params, expected_version)):
             source.close()
 
     def _result(self, image):
@@ -101,16 +167,12 @@ class AdjustmentController(QObject):
 
     @staticmethod
     def _is_neutral_parameters(parameters) -> bool:
-        if not parameters or len(parameters) != 5:
+        if not parameters:
             return False
-        temp, tint, brightness, contrast, saturation = parameters
-        return (
-            temp == 0
-            and tint == 0
-            and abs(brightness - 1.0) < 1e-9
-            and abs(contrast - 1.0) < 1e-9
-            and abs(saturation - 1.0) < 1e-9
-        )
+        try:
+            return AdjustmentParams.coerce(parameters).is_neutral()
+        except (TypeError, ValueError):
+            return False
 
     def _commit_ready(self):
         success = False
@@ -147,6 +209,7 @@ class AdjustmentController(QObject):
             self.active = False
             self._rendered_parameters = None
             self.model.set_preview(None)
+            self._reset_stage_cache(self.model.document_version)
         self.changed.emit()
         self.completed.emit(success)
 
@@ -163,6 +226,7 @@ class AdjustmentController(QObject):
         self.ready = False
         was_applying = self.applying
         self.applying = False
+        self._reset_stage_cache()
         self.model.set_preview(None)
         self.changed.emit()
         if was_applying:
@@ -170,7 +234,9 @@ class AdjustmentController(QObject):
 
     def shutdown(self, timeout_ms: int = 1000):
         self.cancel()
-        return self.worker.stop(timeout_ms)
+        stopped = self.worker.stop(timeout_ms)
+        self._reset_stage_cache()
+        return stopped
 
     def resolve_pending(
         self,
