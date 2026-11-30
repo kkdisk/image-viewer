@@ -210,6 +210,25 @@ class ThemeManager(QObject):
             border-radius: 10px;
             font-size: 12px;
         }
+        QTabWidget#inspectorTabs::pane { border: none; border-top: 1px solid #d0d7de; }
+        QTabWidget#inspectorTabs > QTabBar::tab {
+            padding: 7px 16px; border: none; border-bottom: 2px solid transparent;
+            color: #59636e; background: #f3f4f6;
+        }
+        QTabWidget#inspectorTabs > QTabBar::tab:selected {
+            color: #1f2328; background: #ffffff; border-bottom: 2px solid #0078d7; font-weight: bold;
+        }
+        QScrollArea#inspectorScroll { border: none; background: transparent; }
+        QListWidget#filmstripList {
+            background-color: #f3f4f6; border: none; border-top: 1px solid #d0d7de; padding: 4px 6px;
+        }
+        QListWidget#filmstripList::item { border-radius: 8px; padding: 3px; border: 2px solid transparent; }
+        QListWidget#filmstripList::item:selected {
+            background-color: rgba(0, 120, 215, 0.16); border: 2px solid #0078d7;
+        }
+        QTreeWidget#exifTree {
+            alternate-background-color: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px;
+        }
         QLabel#titleLabel { font-size: 16px; font-weight: bold; color: #1f2328; }
         QLabel#subtitleLabel { font-size: 12px; color: #59636e; }
         QLabel#statsLabel { font-size: 12px; color: #4b5563; }
@@ -280,6 +299,9 @@ class ThemeManager(QObject):
             border: 1px solid rgba(255, 255, 255, 45); border-radius: 16px;
         }
         QFrame#fsTopBar QLabel, QFrame#fsTopBar QPushButton { color: #f0f2f5; background: transparent; }
+        QListWidget#filmstripList { background-color: #1c1d21; border-top: 1px solid #32353d; }
+        QListWidget#filmstripList::item:selected { border: 2px solid #3898ec; }
+        QScrollArea#inspectorScroll { border: none; background-color: #222327; }
         QPushButton#primaryBtn {
             background-color: #0078d7; color: #ffffff; border: none; border-radius: 5px; padding: 6px 12px;
         }

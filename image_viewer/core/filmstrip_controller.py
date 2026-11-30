@@ -4,8 +4,8 @@ import logging
 import os
 from typing import Dict, Optional
 
-from PyQt6.QtCore import QObject, QSize, Qt, QThreadPool, pyqtSlot
-from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QThreadPool, pyqtSlot
+from PyQt6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import QApplication, QListWidget, QListWidgetItem, QStyle
 
 from image_viewer.config import Config, NATSORT_ENABLED
@@ -24,6 +24,59 @@ try:
     HAS_NATSORT = True
 except ImportError:
     HAS_NATSORT = False
+
+
+FILMSTRIP_CARD_SIZE = QSize(96, 72)
+
+
+def render_thumbnail_card(
+    source: Optional[QPixmap],
+    card_size: QSize = FILMSTRIP_CARD_SIZE,
+    *,
+    is_video: bool = False,
+) -> QPixmap:
+    """將縮圖等比居中繪製於統一尺寸的圓角暗底相框卡片上。"""
+    w = max(16, card_size.width())
+    h = max(16, card_size.height())
+    canvas = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    canvas.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(canvas)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 6.0, 6.0)
+        painter.setClipPath(clip)
+        painter.fillRect(0, 0, w, h, QColor("#282b32"))
+
+        if source is not None and not source.isNull():
+            scaled = source.scaled(
+                max(8, w - 8),
+                max(8, h - 8),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter.drawPixmap((w - scaled.width()) // 2, (h - scaled.height()) // 2, scaled)
+        elif is_video:
+            _draw_center_play_badge(painter, w / 2.0, h / 2.0)
+
+        painter.setClipping(False)
+        painter.setPen(QPen(QColor("#3c404a"), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 6.0, 6.0)
+    finally:
+        painter.end()
+    return QPixmap.fromImage(canvas)
+
+
+def _draw_center_play_badge(painter: QPainter, cx: float, cy: float) -> None:
+    tri = QPainterPath()
+    tri.moveTo(cx - 5, cy - 8)
+    tri.lineTo(cx + 8, cy)
+    tri.lineTo(cx - 5, cy + 8)
+    tri.closeSubpath()
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(220, 224, 230, 150))
+    painter.drawPath(tri)
 
 
 class FilmstripController(QObject):
@@ -58,6 +111,24 @@ class FilmstripController(QObject):
         self.video_thumbnailer.thumbnail_error.connect(
             self._update_thumbnail_error
         )
+        self._placeholder_image_icon = QIcon(render_thumbnail_card(None, FILMSTRIP_CARD_SIZE, is_video=False))
+        self._placeholder_video_icon = QIcon(render_thumbnail_card(None, FILMSTRIP_CARD_SIZE, is_video=True))
+        self.widget.installEventFilter(self)
+        self.widget.viewport().installEventFilter(self)
+
+    def eventFilter(self, source: QObject, event: QEvent) -> bool:
+        if event.type() != QEvent.Type.Wheel:
+            return False
+        try:
+            if source is self.widget or source is self.widget.viewport():
+                delta = event.angleDelta().y() or event.angleDelta().x()
+                bar = self.widget.horizontalScrollBar()
+                if bar is not None and delta != 0:
+                    bar.setValue(bar.value() - delta)
+                    return True
+        except RuntimeError:
+            return False
+        return super().eventFilter(source, event)
 
     def refresh(self, rescan: bool = False) -> None:
         """必要時重新掃描目前資料夾，並同步 Filmstrip 選取項目。"""
@@ -150,14 +221,10 @@ class FilmstripController(QObject):
         if cached_icon:
             item.setIcon(cached_icon)
         elif media_kind == MediaKind.VIDEO:
-            item.setIcon(self.window.style().standardIcon(
-                QStyle.StandardPixmap.SP_MediaPlay
-            ))
+            item.setIcon(self._placeholder_video_icon)
             self.video_thumbnailer.enqueue(path, self.generation)
         else:
-            item.setIcon(self.window.style().standardIcon(
-                QStyle.StandardPixmap.SP_FileIcon
-            ))
+            item.setIcon(self._placeholder_image_icon)
             worker = ThumbnailWorker(
                 path,
                 QSize(*self.config.THUMBNAIL_SIZE),
@@ -174,7 +241,8 @@ class FilmstripController(QObject):
         if generation != self.generation or path not in self.item_map:
             return
         try:
-            icon = QIcon(QPixmap.fromImage(qimage))
+            card = render_thumbnail_card(QPixmap.fromImage(qimage), FILMSTRIP_CARD_SIZE)
+            icon = QIcon(card)
         except Exception as error:
             logging.error(f"無法在主執行緒建立縮圖圖示: {error}")
             return

@@ -330,6 +330,10 @@ class ImageFullscreenController(QObject):
 
         key = event.key()
         mods = event.modifiers()
+        if mods == Qt.KeyboardModifier.NoModifier and key == Qt.Key.Key_Tab and not self.is_fullscreen:
+            if hasattr(self.window, "toggle_inspector_panel"):
+                self.window.toggle_inspector_panel()
+                return True
         if mods in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ControlModifier):
             if key in (Qt.Key.Key_Left, Qt.Key.Key_PageUp):
                 self.window.prev_media()

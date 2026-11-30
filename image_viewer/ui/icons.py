@@ -101,6 +101,8 @@ class VectorIconEngine(QIconEngine):
             "fullscreen": self._draw_fullscreen,
             "info-hud": self._draw_info_hud,
             "batch-convert": self._draw_batch_convert,
+            "panel-bottom": self._draw_panel_bottom,
+            "panel-right": self._draw_panel_right,
         }
         drawer = drawers.get(self.icon_name)
         if drawer:
@@ -339,6 +341,16 @@ class VectorIconEngine(QIconEngine):
         p.drawLine(13, 10, 17, 10)
         p.drawLine(15, 8, 17, 10)
         p.drawLine(15, 12, 17, 10)
+
+    @staticmethod
+    def _draw_panel_bottom(p: QPainter, _c: QColor) -> None:
+        p.drawRoundedRect(QRectF(3, 4, 18, 16), 2, 2)
+        p.drawLine(3, 15, 21, 15)
+
+    @staticmethod
+    def _draw_panel_right(p: QPainter, _c: QColor) -> None:
+        p.drawRoundedRect(QRectF(3, 4, 18, 16), 2, 2)
+        p.drawLine(15, 4, 15, 20)
 
 
 class ComparisonIconEngine(VectorIconEngine):

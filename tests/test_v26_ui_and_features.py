@@ -29,6 +29,7 @@ def test_vector_icons_and_app_icon_are_non_empty(qapp):
         "object-flip-vertical", "transform-scale", "preferences-desktop-theme",
         "system-search", "help-about", "folder-add", "folder-remove",
         "trash", "folder-move", "eye", "crop", "fullscreen", "info-hud", "batch-convert",
+        "panel-bottom", "panel-right",
     ]
     tm = ThemeManager(qapp)
     orig_palette = qapp.palette()
@@ -94,7 +95,7 @@ def test_main_window_startup_page_peek_and_double_click(qtbot, tmp_path):
         assert not window.flip_horizontal_action.icon().isNull()
         assert not window.flip_vertical_action.icon().isNull()
         assert window.zoom_entry.parent() is window.zoom_controls_widget
-        assert window.zoom_controls_widget.width() <= 240
+        assert window.zoom_controls_widget.width() <= 280
 
         # 載入圖片後切至畫布頁，並驗證雙擊切換 100% / 最適
         source = Image.new("RGBA", (2000, 1200), (40, 80, 120, 255))

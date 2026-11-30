@@ -73,10 +73,7 @@ class UserPreferences:
         return [normalized, *filtered][: cls.MAX_RECENT_FILES]
 
     @staticmethod
-    def apply_to_window(window: Any, prefs: Dict[str, Any]) -> None:
-        """將偏好字典套用至主視窗幾何、Dock 可見性與最適縮放模式。"""
-        if not prefs:
-            return
+    def _apply_window_geometry(window: Any, prefs: Dict[str, Any]) -> None:
         from PyQt6.QtCore import Qt
 
         if "width" in prefs and "height" in prefs:
@@ -85,15 +82,34 @@ class UserPreferences:
             window.move(int(prefs["x"]), int(prefs["y"]))
         if prefs.get("maximized"):
             window.setWindowState(window.windowState() | Qt.WindowState.WindowMaximized)
-        for name in ("exif_dock", "effects_dock", "filmstrip_dock", "histogram_dock"):
+
+    @staticmethod
+    def apply_to_window(window: Any, prefs: Dict[str, Any]) -> None:
+        """將偏好字典套用至主視窗幾何、Dock 可見性與最適縮放模式。"""
+        if not prefs:
+            return
+        UserPreferences._apply_window_geometry(window, prefs)
+        for name in ("inspector_dock", "filmstrip_dock"):
             if name in prefs and hasattr(window, name):
                 getattr(window, name).setVisible(bool(prefs[name]))
+        if "inspector_dock" not in prefs and "effects_dock" in prefs and hasattr(window, "inspector_dock"):
+            window.inspector_dock.setVisible(bool(prefs["effects_dock"]))
+        if "inspector_tab" in prefs and hasattr(window, "inspector_tabs"):
+            tab_idx = int(prefs["inspector_tab"])
+            if 0 <= tab_idx < window.inspector_tabs.count():
+                window.inspector_tabs.setCurrentIndex(tab_idx)
         if "fit_to_window" in prefs:
             window.toggle_fit_to_window_mode(bool(prefs["fit_to_window"]))
 
     def save_from_window(self, window: Any) -> bool:
         """從主視窗收集目前幾何與面板狀態並寫入設定檔。"""
         geom = window.normalGeometry() if window.isMaximized() else window.geometry()
+        inspector_vis = (
+            window.inspector_dock.isVisible()
+            if hasattr(window, "inspector_dock")
+            else window.effects_dock.isVisible()
+        )
+        tab_idx = window.inspector_tabs.currentIndex() if hasattr(window, "inspector_tabs") else 0
         return self.save({
             "width": geom.width(),
             "height": geom.height(),
@@ -102,10 +118,10 @@ class UserPreferences:
             "maximized": window.isMaximized(),
             "theme": window.theme_manager.current_theme_name,
             "fit_to_window": window.is_fit_to_window_mode,
-            "exif_dock": window.exif_dock.isVisible(),
-            "effects_dock": window.effects_dock.isVisible(),
+            "inspector_dock": inspector_vis,
+            "inspector_tab": tab_idx,
+            "effects_dock": inspector_vis,
             "filmstrip_dock": window.filmstrip_dock.isVisible(),
-            "histogram_dock": window.histogram_dock.isVisible(),
             "recent_files": window._recent_files,
         })
 

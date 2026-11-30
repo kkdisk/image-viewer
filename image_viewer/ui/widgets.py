@@ -6,96 +6,171 @@ from PIL.ImageQt import ImageQt
 
 from PyQt6.QtWidgets import (
     QWidget, QDialog, QSpinBox, QCheckBox, QFormLayout, QVBoxLayout,
-    QDialogButtonBox, QLabel
+    QDialogButtonBox, QLabel, QSlider, QSizePolicy
 )
 from PyQt6.QtGui import (
-    QPainter, QPalette, QPen, QColor, QFont, QPixmap, QBrush, QPainterPath
+    QPainter, QPen, QColor, QFont, QPixmap, QBrush, QPainterPath
 )
-from PyQt6.QtCore import Qt, QSize, QRectF, QPoint
+from PyQt6.QtCore import Qt, QSize, QRectF, QPoint, pyqtSignal
 
 from image_viewer.config import Config, LANCZOS_RESAMPLE
 
 
+class ResettableSlider(QSlider):
+    """支援左鍵雙擊重設回預設值的水平滑桿。"""
+
+    reset_requested = pyqtSignal()
+
+    def __init__(
+        self,
+        orientation: Qt.Orientation,
+        default_value: int = 0,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(orientation, parent)
+        self.default_value = default_value
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if self.isEnabled() and event.button() == Qt.MouseButton.LeftButton:
+            self.setValue(self.default_value)
+            self.reset_requested.emit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
 class HistogramWidget(QWidget):
+    """繪製柔化曲線與 99% 百分位抗尖峰縮放的直方圖元件。"""
+
     def __init__(self, config: Config, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.config = config
-        self.setFixedSize(self.config.HISTOGRAM_WIDTH, self.config.HISTOGRAM_HEIGHT)
+        self.setMinimumHeight(112)
+        self.setMaximumHeight(128)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.hist_data: Dict[str, List[int]] = {'r': [], 'g': [], 'b': [], 'lum': []}
         self.max_val = 1
+        self.scale_max = 1
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), self.palette().color(QPalette.ColorRole.Base))
-        if not self.hist_data or self.max_val == 0:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(0.5, 0.5, max(1.0, self.width() - 1.0), max(1.0, self.height() - 1.0))
+        painter.setBrush(QColor("#1b1d21"))
+        painter.setPen(QPen(QColor("#343740"), 1.0))
+        painter.drawRoundedRect(rect, 6.0, 6.0)
+
+        w, h = float(self.width()), float(self.height())
+        self._draw_grid(painter, w, h)
+        if not self.hist_data or self.scale_max <= 0:
+            painter.end()
             return
-        width, height = self.width(), self.height()
-        bar_width = width / 256.0
-        channels = [('r', QColor(255, 0, 0, 150)), ('g', QColor(0, 255, 0, 150)),
-                    ('b', QColor(0, 0, 255, 150)), ('lum', QColor(200, 200, 200, 200))]
-        for channel_name, color in channels:
-            painter.setPen(QPen(color))
-            hist_values = self.hist_data.get(channel_name, [0]*256)
-            for i, val in enumerate(hist_values):
-                x = int(i * bar_width)
-                bar_height = int((val / self.max_val) * height)
-                painter.drawLine(x, height, x, height - bar_height)
+
+        channels = [
+            ('r', QColor(235, 87, 87, 170), QColor(235, 87, 87, 55)),
+            ('g', QColor(72, 199, 116, 170), QColor(72, 199, 116, 55)),
+            ('b', QColor(66, 153, 225, 170), QColor(66, 153, 225, 55)),
+            ('lum', QColor(225, 228, 234, 210), QColor(225, 228, 234, 70)),
+        ]
+        for key, stroke, fill in channels:
+            values = self.hist_data.get(key)
+            if values and any(values):
+                self._draw_channel_curve(painter, values, w, h, stroke, fill)
         painter.end()
 
+    @staticmethod
+    def _draw_grid(painter: QPainter, w: float, h: float) -> None:
+        painter.setPen(QPen(QColor(255, 255, 255, 18), 1.0, Qt.PenStyle.DotLine))
+        for ratio in (0.25, 0.5, 0.75):
+            x = w * ratio
+            painter.drawLine(int(round(x)), 4, int(round(x)), int(h - 4))
+        painter.drawLine(4, int(h * 0.5), int(w - 4), int(h * 0.5))
+
+    def _draw_channel_curve(
+        self,
+        painter: QPainter,
+        values: List[int],
+        w: float,
+        h: float,
+        stroke: QColor,
+        fill: QColor,
+    ) -> None:
+        pad_x, pad_y = 4.0, 6.0
+        usable_w = max(1.0, w - 2 * pad_x)
+        usable_h = max(1.0, h - 2 * pad_y)
+        bottom = h - pad_y
+        step = usable_w / 255.0
+
+        fill_path = QPainterPath()
+        line_path = QPainterPath()
+        fill_path.moveTo(pad_x, bottom)
+        for idx, val in enumerate(values[:256]):
+            x = pad_x + idx * step
+            norm = min(1.0, val / float(self.scale_max))
+            y = bottom - norm * usable_h
+            if idx == 0:
+                line_path.moveTo(x, y)
+            else:
+                line_path.lineTo(x, y)
+            fill_path.lineTo(x, y)
+        fill_path.lineTo(pad_x + usable_w, bottom)
+        fill_path.closeSubpath()
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fill)
+        painter.drawPath(fill_path)
+        painter.setPen(QPen(stroke, 1.2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(line_path)
+
     def update_histogram(self, image: Optional[Image.Image]) -> None:
-        """更新直方圖數據 (NumPy 優化版本)"""
+        """更新直方圖數據（採 NumPy 計算與 99% 百分位上限縮放）。"""
         if image is None:
-            self.hist_data = {k: [0]*256 for k in self.hist_data}
+            self.hist_data = {k: [0] * 256 for k in ('r', 'g', 'b', 'lum')}
             self.max_val = 1
+            self.scale_max = 1
         else:
             try:
-                import numpy as np
-
-                # 轉換為 RGB 模式並縮小圖片以加速直方圖計算 (256x256 的樣本數已足夠)
-                if image.mode not in ('RGB', 'L'):
-                    img_for_hist = image.convert('RGB')
-                else:
-                    img_for_hist = image.copy()
-
-                img_for_hist.thumbnail((256, 256), Image.Resampling.NEAREST)
-
-                # 使用 NumPy 計算直方圖 (比 PIL histogram() 更快)
-                img_array = np.array(img_for_hist)
-
-                if img_for_hist.mode == 'L':
-                    # 灰階圖
-                    lum_hist, _ = np.histogram(img_array.flatten(), bins=256, range=(0, 256))
-                    self.hist_data = {
-                        'r': [0]*256, 'g': [0]*256, 'b': [0]*256,
-                        'lum': lum_hist.tolist()
-                    }
-                    self.max_val = int(lum_hist.max()) if lum_hist.max() > 0 else 1
-                else:
-                    # RGB 圖 - 分別計算各通道
-                    r_hist, _ = np.histogram(img_array[:, :, 0].flatten(), bins=256, range=(0, 256))
-                    g_hist, _ = np.histogram(img_array[:, :, 1].flatten(), bins=256, range=(0, 256))
-                    b_hist, _ = np.histogram(img_array[:, :, 2].flatten(), bins=256, range=(0, 256))
-
-                    # 計算亮度直方圖 (使用 ITU-R BT.601 標準)
-                    lum_array = (0.299 * img_array[:, :, 0] + 0.587 * img_array[:, :, 1] +
-                                 0.114 * img_array[:, :, 2]).astype(np.uint8)
-                    lum_hist, _ = np.histogram(lum_array.flatten(), bins=256, range=(0, 256))
-
-                    self.hist_data = {
-                        'r': r_hist.tolist(),
-                        'g': g_hist.tolist(),
-                        'b': b_hist.tolist(),
-                        'lum': lum_hist.tolist()
-                    }
-                    self.max_val = int(max(r_hist.max(), g_hist.max(), b_hist.max(), lum_hist.max()))
-                    if self.max_val == 0:
-                        self.max_val = 1
-
+                self._compute_from_image(image)
             except Exception as e:
                 logging.error(f"更新直方圖時出錯: {e}")
-                self.hist_data = {k: [0]*256 for k in self.hist_data}
+                self.hist_data = {k: [0] * 256 for k in ('r', 'g', 'b', 'lum')}
                 self.max_val = 1
+                self.scale_max = 1
         self.update()
+
+    def _compute_from_image(self, image: Image.Image) -> None:
+        import numpy as np
+
+        img_for_hist = image.copy() if image.mode in ('RGB', 'L') else image.convert('RGB')
+        try:
+            img_for_hist.thumbnail((256, 256), Image.Resampling.NEAREST)
+            arr = np.array(img_for_hist)
+        finally:
+            img_for_hist.close()
+
+        if arr.ndim == 2:
+            lum_hist, _ = np.histogram(arr.flatten(), bins=256, range=(0, 256))
+            self.hist_data = {'r': [0] * 256, 'g': [0] * 256, 'b': [0] * 256, 'lum': lum_hist.tolist()}
+            all_vals = lum_hist
+        else:
+            r_hist, _ = np.histogram(arr[:, :, 0].flatten(), bins=256, range=(0, 256))
+            g_hist, _ = np.histogram(arr[:, :, 1].flatten(), bins=256, range=(0, 256))
+            b_hist, _ = np.histogram(arr[:, :, 2].flatten(), bins=256, range=(0, 256))
+            lum_arr = (0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]).astype(np.uint8)
+            lum_hist, _ = np.histogram(lum_arr.flatten(), bins=256, range=(0, 256))
+            self.hist_data = {
+                'r': r_hist.tolist(), 'g': g_hist.tolist(), 'b': b_hist.tolist(), 'lum': lum_hist.tolist(),
+            }
+            all_vals = np.concatenate([r_hist, g_hist, b_hist, lum_hist])
+
+        self.max_val = max(1, int(all_vals.max()))
+        non_zero = all_vals[all_vals > 0]
+        if len(non_zero) >= 8:
+            p99 = int(np.percentile(non_zero, 99))
+            self.scale_max = max(1, p99)
+        else:
+            self.scale_max = self.max_val
 
 
 class ResizeDialog(QDialog):
@@ -247,7 +322,7 @@ class MagnifierWindow(QDialog):
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
             margin = 1
-            content_rect_f = QRectF(margin, margin, size - 2*margin, size - 2*margin)
+            content_rect_f = QRectF(margin, margin, size - 2 * margin, size - 2 * margin)
 
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(QColor(0, 0, 0, 180)))

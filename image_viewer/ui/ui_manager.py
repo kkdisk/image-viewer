@@ -1,12 +1,13 @@
 """主視窗 UI 建構與狀態同步管理。"""
 
-from typing import Any, Callable
+import os
+from typing import Any, Callable, Optional
 from PIL import Image, ImageOps, ImageFilter
 
 from PyQt6.QtWidgets import (
     QDockWidget, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QMessageBox, QPushButton, QScrollArea,
-    QSizePolicy, QSlider, QStackedWidget, QToolButton, QTreeWidget,
+    QSizePolicy, QSlider, QStackedWidget, QTabWidget, QToolButton,
     QVBoxLayout, QWidget, QDoubleSpinBox, QFormLayout,
 )
 from PyQt6.QtMultimediaWidgets import QVideoWidget
@@ -14,12 +15,26 @@ from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtCore import QSize, Qt
 
 from image_viewer.config import Config, LANCZOS_RESAMPLE
+from image_viewer.core.filmstrip_controller import FILMSTRIP_CARD_SIZE
 from image_viewer.ui.batch_convert_dialog import BatchConvertDialog
 from image_viewer.ui.comparison_view import ComparisonView
 from image_viewer.ui.crop_dialog import CropDialog
 from image_viewer.ui.icons import create_app_icon, create_icon
-from image_viewer.ui.widgets import HistogramWidget, ResizeDialog
+from image_viewer.ui.info_panel import InfoInspectorPanel, format_readable_file_size
+from image_viewer.ui.widgets import HistogramWidget, ResettableSlider, ResizeDialog
 from image_viewer.utils.decorators import requires_image
+
+
+def _apply_auto_contrast(img: Image.Image) -> Image.Image:
+    """套用自動對比並保留原圖透明通道。"""
+    rgb = ImageOps.autocontrast(img.convert("RGB"), cutoff=1)
+    try:
+        out = rgb.convert("RGBA")
+        if img.mode == "RGBA":
+            out.putalpha(img.getchannel("A"))
+        return out
+    finally:
+        rgb.close()
 
 
 class UIManager:
@@ -186,6 +201,14 @@ class UIManager:
             "重複圖片檢查", "system-search", None, self.win.open_duplicate_checker)
         self.win.open_batch_converter_action = self._create_action(
             "批次轉檔與最佳化...", "batch-convert", None, self.win.open_batch_converter)
+        self.win.toggle_inspector_action = self._create_action(
+            "右側面板 (Tab)", "panel-right", None, self.win.toggle_inspector_panel,
+            is_checkable=True, checked=True)
+        self.win.toggle_inspector_action.setToolTip("顯示／隱藏右側檢視器面板 (Tab)")
+        self.win.toggle_filmstrip_action = self._create_action(
+            "底部縮圖列", "panel-bottom", "Ctrl+Shift+F", self.win.toggle_filmstrip_panel,
+            is_checkable=True, checked=True)
+        self.win.toggle_filmstrip_action.setToolTip("顯示／隱藏底部預覽縮圖列 (Ctrl+Shift+F)")
 
     def create_menus(self) -> None:
         mb = self.win.menuBar()
@@ -231,10 +254,8 @@ class UIManager:
         view_menu.addAction(self.win.compare_action)
         view_menu.addSeparator()
         view_menu.addActions([
-            self.win.exif_dock.toggleViewAction(),
-            self.win.effects_dock.toggleViewAction(),
-            self.win.filmstrip_dock.toggleViewAction(),
-            self.win.histogram_dock.toggleViewAction(),
+            self.win.toggle_inspector_action,
+            self.win.toggle_filmstrip_action,
         ])
         view_menu.addSeparator()
         view_menu.addAction(self.win.toggle_theme_action)
@@ -304,41 +325,72 @@ class UIManager:
         fit_btn.setFixedSize(26, 24)
         layout.addWidget(fit_btn)
 
+        for action in (self.win.toggle_filmstrip_action, self.win.toggle_inspector_action):
+            panel_btn = QToolButton()
+            panel_btn.setDefaultAction(action)
+            panel_btn.setAutoRaise(True)
+            panel_btn.setIconSize(QSize(16, 16))
+            panel_btn.setFixedSize(26, 24)
+            layout.addWidget(panel_btn)
+
         self.win.zoom_controls_widget = container
         self.win.status_bar.addPermanentWidget(container)
 
     def create_docks(self) -> None:
-        self.win.exif_tree = QTreeWidget()
-        self.win.exif_tree.setHeaderLabels(["標籤", "值"])
-        self.win.exif_tree.setColumnWidth(0, 150)
-        self.win.exif_dock = self._create_dock(
-            "EXIF 資訊", Qt.DockWidgetArea.RightDockWidgetArea, self.win.exif_tree, visible=False
-        )
+        self.win.inspector_tabs = QTabWidget()
+        self.win.inspector_tabs.setObjectName("inspectorTabs")
 
-        self.win.effects_dock = self._create_dock(
-            "效果與調整", Qt.DockWidgetArea.RightDockWidgetArea, self._create_effects_panel()
-        )
+        adjust_scroll = QScrollArea()
+        adjust_scroll.setObjectName("inspectorScroll")
+        adjust_scroll.setWidgetResizable(True)
+        adjust_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        adjust_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.win.adjustments_panel = self._create_effects_panel()
+        adjust_scroll.setWidget(self.win.adjustments_panel)
+        self.win.inspector_tabs.addTab(adjust_scroll, "調整")
 
-        self.win.histogram_widget = HistogramWidget(self.config)
-        self.win.histogram_dock = self._create_dock(
-            "直方圖", Qt.DockWidgetArea.RightDockWidgetArea, self.win.histogram_widget, visible=False
+        self.win.info_panel = InfoInspectorPanel()
+        self.win.exif_tree = self.win.info_panel.exif_tree
+        self.win.inspector_tabs.addTab(self.win.info_panel, "資訊")
+
+        self.win.inspector_dock = self._create_dock(
+            "檢視器", Qt.DockWidgetArea.RightDockWidgetArea, self.win.inspector_tabs
         )
+        self.win.inspector_dock.setTitleBarWidget(QWidget())
+        self.win.inspector_dock.setMinimumWidth(276)
+        self.win.inspector_dock.setMaximumWidth(360)
+        self.win.inspector_dock.resize(296, 600)
+        self.win.inspector_dock.visibilityChanged.connect(
+            lambda vis: self._sync_toggle_action(self.win.toggle_inspector_action, vis)
+        )
+        # 相容既有屬性別名
+        self.win.effects_dock = self.win.inspector_dock
+        self.win.exif_dock = self.win.inspector_dock
+        self.win.histogram_dock = self.win.inspector_dock
 
         self.win.filmstrip_widget = QListWidget()
+        self.win.filmstrip_widget.setObjectName("filmstripList")
         self.win.filmstrip_widget.setViewMode(QListWidget.ViewMode.IconMode)
         self.win.filmstrip_widget.setFlow(QListWidget.Flow.LeftToRight)
         self.win.filmstrip_widget.setMovement(QListWidget.Movement.Static)
-        thumbnail_qsize = QSize(*self.config.THUMBNAIL_SIZE)
-        self.win.filmstrip_widget.setIconSize(thumbnail_qsize)
-        self.win.filmstrip_widget.setSpacing(8)
-        self.win.filmstrip_widget.setGridSize(QSize(thumbnail_qsize.width() + 12, thumbnail_qsize.height() + 12))
+        self.win.filmstrip_widget.setIconSize(FILMSTRIP_CARD_SIZE)
+        self.win.filmstrip_widget.setSpacing(6)
+        self.win.filmstrip_widget.setGridSize(
+            QSize(FILMSTRIP_CARD_SIZE.width() + 10, FILMSTRIP_CARD_SIZE.height() + 10)
+        )
         self.win.filmstrip_widget.setWrapping(False)
+        self.win.filmstrip_widget.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.win.filmstrip_widget.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.win.filmstrip_widget.setHorizontalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.win.filmstrip_widget.currentItemChanged.connect(self.win.on_filmstrip_item_selected)
         self.win.filmstrip_dock = self._create_dock(
             "預覽", Qt.DockWidgetArea.BottomDockWidgetArea, self.win.filmstrip_widget
         )
-        self.win.filmstrip_dock.setFixedHeight(148)
+        self.win.filmstrip_dock.setTitleBarWidget(QWidget())
+        self.win.filmstrip_dock.setFixedHeight(106)
+        self.win.filmstrip_dock.visibilityChanged.connect(
+            lambda vis: self._sync_toggle_action(self.win.toggle_filmstrip_action, vis)
+        )
 
     def update_ui_state(self):
         has_image = hasattr(self.win, 'model') and self.win.model.image is not None
@@ -391,8 +443,8 @@ class UIManager:
         self.win.redo_action.setEnabled(bool(self.win.model.redo_stack) and not busy and not adjusting)
         self.win.prev_action.setEnabled(has_media and self.win.model.get_prev_media_path() is not None)
         self.win.next_action.setEnabled(has_media and self.win.model.get_next_media_path() is not None)
-        if hasattr(self.win, 'effects_dock'):
-            self.win.effects_dock.widget().setEnabled(has_image and not busy)
+        if hasattr(self.win, 'adjustments_panel'):
+            self.win.adjustments_panel.setEnabled(has_image and not busy)
         if hasattr(self.win, 'magnifier_factor_spinbox'):
             self.win.magnifier_factor_spinbox.setEnabled(has_image and self.win.magnifier_enabled)
 
@@ -473,7 +525,11 @@ class UIManager:
         panel = QWidget()
         layout = QVBoxLayout(panel)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(10)
+
+        self.win.histogram_widget = HistogramWidget(self.config)
+        layout.addWidget(self.win.histogram_widget)
 
         self.win.fine_tune_group = self._create_slider_group(
             "細緻調整",
@@ -520,6 +576,7 @@ class UIManager:
         filters_layout = QGridLayout(filters_group)
         filters_layout.setSpacing(6)
         effect_configs = [
+            {"name": "自動對比", "func": _apply_auto_contrast},
             {"name": "反轉圖片", "func": lambda img: ImageOps.invert(img.convert("RGB")).convert("RGBA")},
             {"name": "轉為灰階", "func": lambda img: img.convert("L").convert("RGBA")},
             {"name": "模糊", "func": lambda img: img.filter(ImageFilter.GaussianBlur(radius=self.config.BLUR_RADIUS))},
@@ -531,8 +588,7 @@ class UIManager:
             btn = QPushButton(config["name"])
             btn.clicked.connect(lambda _, f=config["func"]: self.win._apply_effect(f))
             row, col = divmod(idx, 2)
-            col_span = 2 if idx == len(effect_configs) - 1 and idx % 2 == 0 else 1
-            filters_layout.addWidget(btn, row, col, 1, col_span)
+            filters_layout.addWidget(btn, row, col)
         layout.addWidget(filters_group)
         return panel
 
@@ -540,13 +596,15 @@ class UIManager:
         group_box = QGroupBox(title)
         group_layout = QFormLayout(group_box)
         for label, name, slot in sliders_config:
-            slider = QSlider(Qt.Orientation.Horizontal)
+            slider = ResettableSlider(Qt.Orientation.Horizontal, default_value=default)
             slider.setRange(*range)
             slider.setValue(default)
+            slider.setToolTip("雙擊滑桿可快速重設回預設值")
             slider.valueChanged.connect(lambda _value, callback=slot: callback())
 
             value_label = QLabel(f"{default}{suffix}")
-            value_label.setFixedWidth(40)
+            value_label.setFixedWidth(44)
+            value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             slider.valueChanged.connect(lambda v, lbl=value_label, s=suffix: lbl.setText(f"{v}{s}"))
 
             row_layout = QHBoxLayout()
@@ -557,6 +615,41 @@ class UIManager:
             setattr(self.win, f"{name}_slider", slider)
             setattr(self.win, f"{name}_value_label", value_label)
         return group_box
+
+    def toggle_dock(self, dock_attr: str, checked: Optional[bool] = None) -> None:
+        dock = getattr(self.win, dock_attr, None)
+        if dock is None:
+            return
+        target = (not dock.isVisible()) if checked is None else bool(checked)
+        dock.setVisible(target)
+        action_attr = "toggle_inspector_action" if dock_attr == "inspector_dock" else "toggle_filmstrip_action"
+        self._sync_toggle_action(getattr(self.win, action_attr, None), target)
+
+    @staticmethod
+    def _sync_toggle_action(action: Optional[QAction], visible: bool) -> None:
+        if action is None:
+            return
+        action.blockSignals(True)
+        action.setChecked(bool(visible))
+        action.blockSignals(False)
+
+    def format_status_bar_text(self) -> str:
+        """組合左側狀態列分段資訊：序號 ｜ 檔名 ｜ 寬 × 高 ｜ 檔案大小。"""
+        model = self.win.model
+        if not model.image or not model.current_path:
+            return ""
+        total = len(model.media_list)
+        idx = model.current_index + 1 if 0 <= model.current_index < total else 0
+        parts: list[str] = []
+        if total > 0 and idx > 0:
+            parts.append(f"{idx} / {total}")
+        parts.append(os.path.basename(model.current_path))
+        w, h = model.image.size
+        parts.append(f"{w} × {h}")
+        size_text = format_readable_file_size(model.current_path)
+        if size_text != "-":
+            parts.append(size_text)
+        return "  ｜  ".join(parts)
 
     @requires_image
     def _open_resize_dialog(self, main_window=None):
@@ -605,6 +698,7 @@ class UIManager:
             <li><b>\\ (按住)</b>: 調整期間暫時預覽原圖</li>
             <li><b>Ctrl+M</b>: 開啟/關閉放大鏡</li>
             <li><b>Ctrl+T</b>: 切換主題</li>
+            <li><b>Tab / Ctrl+Shift+F</b>: 切換右側面板 / 底部縮圖列</li>
             <li><b>Ctrl+&larr; / Ctrl+&rarr;</b>: 上一個/下一個媒體</li>
             <li><b>Space / &larr; / &rarr; / M</b>: 影片或動畫控制</li>
             <li><b>滑鼠滾輪 / 雙擊</b>: 游標中心縮放 / 切換 100% 與最適</li>

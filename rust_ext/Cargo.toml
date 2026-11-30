@@ -1,6 +1,6 @@
 [package]
 name = "image-viewer-rs"
-version = "2.7.0"
+version = "2.8.0"
 edition = "2024"
 description = "Rust 加速擴充模組 for Image Viewer"
 

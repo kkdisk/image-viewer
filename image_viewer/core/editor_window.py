@@ -68,6 +68,7 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
         self.model.error_occurred.connect(self._handle_load_error)
 
         # --- UI State ---
+        self._current_exif_data: Optional[Dict] = None
         self.pixmap_cache = PixmapCache(self.config.CACHE_STATS_LOG_INTERVAL)
         self.is_panning: bool = False
         self.pan_start_pos: Optional[QPoint] = None
@@ -351,6 +352,10 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
         self.pixmap_cache.clear()
         self._display_image()
         self.histogram_widget.update_histogram(self.model.display_image)
+        if hasattr(self, "info_panel") and self.model.image is not None:
+            self.info_panel.update_info(
+                self.model.current_path, self.model.image, self._current_exif_data, self._exif_decoder
+            )
         if hasattr(self, 'comparison'):
             self.comparison.refresh()
             if self.comparison.active:
@@ -359,8 +364,11 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
     @pyqtSlot()
     def _on_model_image_cleared(self):
         self.animation_controller.clear()
+        self._current_exif_data = None
         self.image_label.clear()
         self.histogram_widget.update_histogram(None)
+        if hasattr(self, "info_panel"):
+            self.info_panel.clear()
         self.image_fullscreen_controller.refresh_hud()
         self.update_status_bar()
 
@@ -495,14 +503,10 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
             if hasattr(self, 'zoom_entry'):
                 self.zoom_entry.setText("")
             return
-        w, h = self.model.image.size
-        filename = os.path.basename(self.model.current_path)
         scale = self.comparison_view.right.state()[0] if self.comparison.active else self.model.scale
-        status_text = f"檔名: {filename} | 尺寸: {w}x{h} | 縮放: {scale * 100:.1f}%"
-        self.status_bar.showMessage(status_text)
-        if hasattr(self, 'zoom_entry'):
-            if not self.zoom_entry.hasFocus():
-                self.zoom_entry.setText(f"{scale * 100:.1f}%")
+        self.status_bar.showMessage(self.ui_manager.format_status_bar_text())
+        if hasattr(self, 'zoom_entry') and not self.zoom_entry.hasFocus():
+            self.zoom_entry.setText(f"{scale * 100:.1f}%")
 
     def set_unsaved_changes(self, has_changes: bool) -> None:
         self.model.set_unsaved_changes(has_changes)
@@ -712,14 +716,12 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
         self.set_unsaved_changes(False)
         self.ui_manager.reset_adjustment_sliders()
 
-    def _update_file_list(self, rescan: bool = False) -> None:
-        self.filmstrip_controller.refresh(rescan)
-
     def _display_exif_data(self, exif_data: Optional[Dict]) -> None:
-        self._exif_decoder.populate_tree(self.exif_tree, exif_data)
-
-    def _decode_exif_bytes(self, data: bytes) -> str:
-        return self._exif_decoder.decode_bytes(data)
+        self._current_exif_data = exif_data
+        if hasattr(self, "info_panel"):
+            self.info_panel.update_info(self.model.current_path, self.model.image, exif_data, self._exif_decoder)
+        else:
+            self._exif_decoder.populate_tree(self.exif_tree, exif_data)
 
     def _prompt_to_save_if_needed(self, *, allow_busy_effect: bool = False) -> bool:
         if self._pending_image_path is None and not self._resolve_adjustments(allow_busy_effect=allow_busy_effect):
@@ -763,14 +765,6 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
         QMessageBox.critical(self, "影片播放失敗", message)
         self.status_bar.showMessage("影片播放失敗", 5000)
 
-    def _update_ui_state(self):
-        """代理呼叫 UIManager 的 UI 狀態更新方法。"""
-        self.ui_manager.update_ui_state()
-
-    def _show_about_dialog(self, checked: bool = False):
-        """顯示關於對話框"""
-        self.ui_manager.show_about_dialog()
-
     @pyqtSlot(QListWidgetItem)
     def on_filmstrip_item_selected(self, current: QListWidgetItem):
         if self.filmstrip_controller.is_programmatic_selection or not current:
@@ -792,12 +786,17 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
     def next_image(self, checked: bool = False): self.next_media(checked)
 
     def zoom_in(self, checked: bool = False):
-        self.set_scale((self.comparison_view.right.state()[0] if self.comparison.active else self.model.scale)
-                       * self.config.ZOOM_IN_FACTOR)
+        scale = self.comparison_view.right.state()[0] if self.comparison.active else self.model.scale
+        self.set_scale(scale * self.config.ZOOM_IN_FACTOR)
 
     def zoom_out(self, checked: bool = False):
-        self.set_scale((self.comparison_view.right.state()[0] if self.comparison.active else self.model.scale)
-                       * self.config.ZOOM_OUT_FACTOR)
+        scale = self.comparison_view.right.state()[0] if self.comparison.active else self.model.scale
+        self.set_scale(scale * self.config.ZOOM_OUT_FACTOR)
+
+    def _update_ui_state(self): self.ui_manager.update_ui_state()
+    def _show_about_dialog(self, checked: bool = False): self.ui_manager.show_about_dialog()
+    def _update_file_list(self, rescan: bool = False) -> None: self.filmstrip_controller.refresh(rescan)
+    def _decode_exif_bytes(self, data: bytes) -> str: return self._exif_decoder.decode_bytes(data)
 
     def open_duplicate_checker(self, checked: bool = False) -> None:
         """開啟重複圖片檢查工具。"""
@@ -994,3 +993,5 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
     def toggle_fullscreen(self, checked: bool = False) -> None: self.image_fullscreen_controller.toggle_fullscreen()
     def toggle_exif_hud(self, checked: bool = False) -> None: self.image_fullscreen_controller.toggle_hud()
     def open_batch_converter(self, checked: bool = False) -> None: self.ui_manager.open_batch_converter()
+    def toggle_inspector_panel(self, checked=None) -> None: self.ui_manager.toggle_dock("inspector_dock", checked)
+    def toggle_filmstrip_panel(self, checked=None) -> None: self.ui_manager.toggle_dock("filmstrip_dock", checked)

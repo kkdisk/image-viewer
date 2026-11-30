@@ -415,6 +415,68 @@ QScrollBar::add-line, QScrollBar::sub-line {
     height: 0px;
     width: 0px;
 }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical,
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+    background: transparent;
+}
+
+/* === Inspector Tabs, Filmstrip & EXIF Tree === */
+QTabWidget#inspectorTabs::pane {
+    border: none;
+    border-top: 1px solid #353840;
+    background-color: #222327;
+}
+QTabWidget#inspectorTabs > QTabBar::tab {
+    background-color: #282a30;
+    color: #9aa0a6;
+    padding: 7px 16px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0px;
+    margin-right: 0px;
+}
+QTabWidget#inspectorTabs > QTabBar::tab:selected {
+    background-color: #222327;
+    color: #f0f2f5;
+    border-bottom: 2px solid #0078d7;
+    font-weight: bold;
+}
+QScrollArea#inspectorScroll {
+    border: none;
+    background-color: #222327;
+}
+QListWidget#filmstripList {
+    background-color: #1c1d21;
+    border: none;
+    border-top: 1px solid #32353d;
+    padding: 4px 6px;
+    border-radius: 0px;
+}
+QListWidget#filmstripList::item {
+    border-radius: 8px;
+    padding: 3px;
+    border: 2px solid transparent;
+}
+QListWidget#filmstripList::item:selected {
+    background-color: rgba(0, 120, 215, 0.25);
+    border: 2px solid #3898ec;
+}
+QTreeWidget#exifTree {
+    background-color: #202226;
+    alternate-background-color: #262930;
+    border: 1px solid #353840;
+    border-radius: 6px;
+    padding: 2px;
+}
+QTreeWidget#exifTree::item {
+    padding: 4px 6px;
+    border-bottom: none;
+}
+QTreeWidget#exifTree::item:has-children {
+    background-color: transparent;
+    font-weight: normal;
+    color: #dcdcdc;
+}
 
 /* === Overlays: EXIF HUD & Animation Bar === */
 QFrame#hudOverlay {
