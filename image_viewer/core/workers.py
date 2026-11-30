@@ -176,7 +176,7 @@ class ArchiveExtractWorker(QThread):
         self._password = password
 
     def run(self) -> None:
-        success, result = self._manager.extract_7z(
+        success, result = self._manager.extract(
             self._archive_path,
             self._password,
         )

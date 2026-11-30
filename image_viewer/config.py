@@ -72,7 +72,8 @@ class Config:
         "MAX_VIDEO_FILE_SIZE": 10737418240,
         "SUPPORTED_IMAGE_EXTENSIONS": ('.jpg', '.jpeg', '.png', '.bmp', '.gif', '.tiff', '.webp'),
         "SUPPORTED_VIDEO_EXTENSIONS": ('.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi'),
-        "SUPPORTED_ARCHIVE_EXTENSIONS": ('.7z',),
+        "SUPPORTED_ARCHIVE_EXTENSIONS": ('.7z', '.zip', '.cbz'),
+        "MAX_ANIMATION_FRAMES": 300,
         "MAX_ARCHIVE_FILES": 10000,
         "MAX_ARCHIVE_SINGLE_FILE_SIZE": 524288000,
         "MAX_ARCHIVE_UNCOMPRESSED_SIZE": 2147483648,
@@ -176,6 +177,9 @@ class Config:
             (isinstance(self.MAX_ARCHIVE_UNCOMPRESSED_SIZE, int)
              and self.MAX_ARCHIVE_UNCOMPRESSED_SIZE > 0,
              "MAX_ARCHIVE_UNCOMPRESSED_SIZE 必須為正整數"),
+            (isinstance(self.MAX_ANIMATION_FRAMES, int)
+             and self.MAX_ANIMATION_FRAMES > 0,
+             "MAX_ANIMATION_FRAMES 必須為正整數"),
             (self.DEFAULT_THEME in ("light", "dark"),
              "DEFAULT_THEME 必須是 'light' 或 'dark'"),
         )

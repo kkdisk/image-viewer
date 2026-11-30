@@ -6,7 +6,7 @@ from typing import Any, Callable, Dict, Optional
 
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QFileDialog, QMessageBox, QStatusBar,
-    QProgressBar, QListWidgetItem, QProgressDialog
+    QProgressBar, QListWidgetItem,
 )
 from PyQt6.QtGui import (
     QPixmap, QCursor, QDropEvent, QCloseEvent, QResizeEvent, QKeyEvent, QWheelEvent, QDragEnterEvent
@@ -32,6 +32,8 @@ from image_viewer.ui.widgets import MagnifierWindow
 from image_viewer.utils.decorators import requires_image
 from image_viewer.core.image_model import ImageModel
 from image_viewer.core.media_types import MediaKind, classify_media_path, first_supported_file
+from image_viewer.core.animation_controller import AnimationController
+from image_viewer.core.image_fullscreen_controller import ImageFullscreenController
 from image_viewer.core.video_controller import VideoController
 from image_viewer.core.filmstrip_controller import FilmstripController
 from image_viewer.core.video_fullscreen_controller import VideoFullscreenController
@@ -125,6 +127,11 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
             self, self.video_widget, self.video_page, self.video_controls,
             self.config.VIDEO_CONTROLS_HIDE_DELAY_MS, self,
         )
+        self.animation_controller = AnimationController(self, self.scroll_area.viewport(), self.config)
+        self.animation_controller.frame_changed.connect(lambda _frame: self._display_image())
+        self.image_fullscreen_controller = ImageFullscreenController(
+            self, self.scroll_area.viewport(), self._exif_decoder, self
+        )
         self.ui_manager.create_actions()
         self.ui_manager.create_docks()
         self.filmstrip_controller = FilmstripController(self, self.model, self.filmstrip_widget, self.config, self)
@@ -213,6 +220,7 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
         self._load_request_id += 1
         self._pending_image_path = None
         self.comparison.clear()
+        self.animation_controller.clear()
         self.compare_action.setChecked(False)
         self._finish_image_load_cursor()
         self._remove_progress_bar()
@@ -220,6 +228,7 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
         self.video_controller.clear()
         self.model.set_current_media(path)
         self.is_video_mode = True
+        self.image_fullscreen_controller.refresh_hud()
         self.central_stack.setCurrentWidget(self.video_page)
         self._display_exif_data(None)
         self.histogram_widget.update_histogram(None)
@@ -269,6 +278,7 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
             exif_data = new_image.getexif()
             self._display_exif_data(exif_data)
         except Exception as e:
+            exif_data = None
             logging.warning(f"讀取 EXIF 時發生錯誤: {e}")
             self._display_exif_data(None)
 
@@ -279,6 +289,8 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
         else:
             self.set_scale(1.0, is_manual_zoom=False)
 
+        self.animation_controller.load_path(path)
+        self.image_fullscreen_controller.refresh_hud(exif_data)
         logging.info(f"成功載入圖片: {path}")
         self._record_recent_file(path)
         self._finish_image_load_cursor()
@@ -346,8 +358,10 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
 
     @pyqtSlot()
     def _on_model_image_cleared(self):
+        self.animation_controller.clear()
         self.image_label.clear()
         self.histogram_widget.update_histogram(None)
+        self.image_fullscreen_controller.refresh_hud()
         self.update_status_bar()
 
     @pyqtSlot(float)
@@ -362,15 +376,8 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
 
     @pyqtSlot()
     def open_file_dialog(self, checked: bool = False):
-        img_exts = " ".join(f"*{ext}" for ext in self.config.SUPPORTED_IMAGE_EXTENSIONS)
-        vid_exts = " ".join(f"*{ext}" for ext in self.config.SUPPORTED_VIDEO_EXTENSIONS)
-        arc_exts = " ".join(f"*{ext}" for ext in self.config.SUPPORTED_ARCHIVE_EXTENSIONS)
-        filters = (
-            f"支援的檔案 ({img_exts} {vid_exts} {arc_exts});;"
-            f"圖片 ({img_exts});;影片 ({vid_exts});;壓縮檔 ({arc_exts});;所有檔案 (*.*)"
-        )
         start_dir = os.path.dirname(self.model.current_path) if self.model.current_path else ""
-        path, _ = QFileDialog.getOpenFileName(self, "開啟檔案", start_dir, filters)
+        path, _ = QFileDialog.getOpenFileName(self, "開啟檔案", start_dir, self.ui_manager.build_open_file_filters())
         if path:
             self.load_media(path)
 
@@ -423,29 +430,41 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
             return
         if self.effect_controller.is_busy or self._pending_image_path is not None:
             return
+        self.animation_controller.clear()
         self._effect_document_version = self.model.document_version
         base = self.model.image.copy()
         if not self.effect_controller.start(base, effect_func):
             base.close()
 
+    def _active_display_image(self):
+        if (self.animation_controller.is_animated and not self.adjustments.active
+                and not self.model.has_unsaved_changes):
+            return self.animation_controller.current_frame_image or self.model.display_image
+        return self.model.display_image
+
     def _display_image(self) -> None:
-        if not self.model.display_image:
+        active_img = self._active_display_image()
+        if not active_img:
             self.image_label.clear()
             return
         try:
-            self.image_label.setPixmap(self._get_scaled_pixmap(self.model.scale))
+            self.image_label.setPixmap(self._get_scaled_pixmap(self.model.scale, active_img))
             if self.magnifier_enabled and self.magnifier_window:
-                self.magnifier_window.set_magnifier_params(self.model.display_image, self.model.scale, self.magnifier_factor)
+                self.magnifier_window.set_magnifier_params(active_img, self.model.scale, self.magnifier_factor)
                 if self.image_label.underMouse():
                     self.update_magnifier_position_and_content(self.image_label.mapFromGlobal(QCursor.pos()))
+            self.image_fullscreen_controller.refresh_hud()
         except Exception as e:
             logging.error(f"顯示圖片時出錯: {e}\n{traceback.format_exc()}")
             QMessageBox.critical(self, "顯示錯誤", f"無法顯示圖片: {e}")
             self.model.clear()
             self._update_ui_state()
 
-    def _get_scaled_pixmap(self, scale: float) -> QPixmap:
-        return self.pixmap_cache.get_scaled(self.model.display_image, scale)
+    def _get_scaled_pixmap(self, scale: float, image: Optional[Image.Image] = None) -> QPixmap:
+        target = image if image is not None else self.model.display_image
+        if image is not None and image is not self.model.display_image:
+            return PixmapCache.render_scaled(target, scale)
+        return self.pixmap_cache.get_scaled(target, scale)
 
     def fit_to_window(self) -> None:
         if self.comparison.active:
@@ -494,12 +513,11 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
         event.ignore()
         QTimer.singleShot(100, self.close)
 
-    def _close_duplicate_checker_if_open(self) -> bool:
-        dup = getattr(self, "duplicate_checker_window", None)
-        if dup is None:
+    def _close_aux_window(self, win) -> bool:
+        if win is None:
             return True
-        running = getattr(dup, "_worker", None) is not None and dup._worker.isRunning()
-        return dup.close() if (dup.isVisible() or running) else True
+        running = getattr(win, "_worker", None) is not None and win._worker.isRunning()
+        return win.close() if (win.isVisible() or running) else True
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if not (self._closing_requested or self._prompt_to_save_if_needed(allow_busy_effect=True)):
@@ -507,12 +525,17 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
             return
         is_retry = self._closing_requested
         self._closing_requested = True
-        if not self._close_duplicate_checker_if_open():
+        if not self._close_aux_window(getattr(self, "duplicate_checker_window", None)):
             self._defer_close(event, "正在等待重複圖片檢查工具關閉…")
+            return
+        if not self._close_aux_window(getattr(self, "batch_convert_dialog", None)):
+            self._defer_close(event, "正在等待批次轉檔對話框關閉…")
             return
         if not self.adjustments.shutdown() or not self.comparison.shutdown():
             self._defer_close(event, "正在完成背景工作，完成後將關閉程式…")
             return
+        self.animation_controller.clear()
+        self.image_fullscreen_controller.exit()
         self.video_fullscreen_controller.exit()
         self.video_controller.clear()
         self._finish_image_load_cursor()
@@ -554,23 +577,17 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
         if key == Qt.Key.Key_Backslash and not event.isAutoRepeat() and self.adjustments.active:
             self.model.set_peek_original(True)
             return
-        has_control = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
-        if has_control and key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+        if key == Qt.Key.Key_Escape and self.image_fullscreen_controller.is_fullscreen:
+            self.image_fullscreen_controller.exit()
+            return
+        if (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             (self.prev_media if key == Qt.Key.Key_Left else self.next_media)()
             return
-        if self.is_video_mode:
-            video_actions = {
-                Qt.Key.Key_Space: self.video_controller.toggle_playback,
-                Qt.Key.Key_Left: lambda: self.video_controller.seek_relative(-5000),
-                Qt.Key.Key_Right: lambda: self.video_controller.seek_relative(5000),
-                Qt.Key.Key_Up: lambda: self.video_volume_slider.setValue(min(100, self.video_volume_slider.value() + 5)),
-                Qt.Key.Key_Down: lambda: self.video_volume_slider.setValue(max(0, self.video_volume_slider.value() - 5)),
-                Qt.Key.Key_M: self.video_controller.toggle_muted,
-            }
-            if key in video_actions:
-                video_actions[key]()
-                return
-        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+        if self.is_video_mode and self.video_controller.handle_key(key):
+            return
+        if key == Qt.Key.Key_Space and self.animation_controller.is_animated:
+            self.animation_controller.toggle_playback()
+        elif key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             (self.prev_media if key == Qt.Key.Key_Left else self.next_media)()
         else:
             super().keyPressEvent(event)
@@ -645,8 +662,11 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
                     self.scroll_area.verticalScrollBar().setValue(self.scroll_area.verticalScrollBar().value() - delta.y())
                     self.pan_start_pos = event.pos()
                     return True
-                if etype == QEvent.Type.Resize and self.model.image and self.is_fit_to_window_mode:
-                    self.fit_to_window()
+                if etype == QEvent.Type.Resize:
+                    if self.model.image and self.is_fit_to_window_mode:
+                        self.fit_to_window()
+                    self.animation_controller.reposition()
+                    self.image_fullscreen_controller.reposition()
         except Exception as e:
             logging.error(f"事件過濾器發生錯誤: {e}")
         return super().eventFilter(source, event)
@@ -848,6 +868,7 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
     def _apply_adjustments(self):
         if self.model.image is None or self.effect_controller.is_busy or self._pending_image_path is not None:
             return
+        self.animation_controller.pause()
         factors = compute_fine_tune_factors(
             self.brightness_slider.value(), self.contrast_slider.value(), self.saturation_slider.value(),
             self.config.ADJUSTMENT_DEFAULT, self.config.ADJUSTMENT_RANGE[1],
@@ -869,39 +890,12 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
             self.adjustments.cancel()
 
     def _resolve_adjustments(self, *, allow_loading: bool = False, allow_busy_effect: bool = False):
-        busy_effect = self.effect_controller.is_busy and not allow_busy_effect
-        if busy_effect or (self._pending_image_path is not None and not allow_loading):
-            self.status_bar.showMessage("正在處理圖片，請稍候。", 2000)
-            return False
-        if not self.adjustments.active:
-            return True
-        buttons = QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel
-        answer = QMessageBox.question(
-            self, "待處理的調整", "要套用目前調整嗎？選擇放棄會取消預覽。", buttons, QMessageBox.StandardButton.Apply
+        return self.adjustments.resolve_pending(
+            self,
+            self.status_bar,
+            busy_effect=self.effect_controller.is_busy and not allow_busy_effect,
+            pending_load=self._pending_image_path is not None and not allow_loading,
         )
-        if answer == QMessageBox.StandardButton.Cancel:
-            return False
-        if answer == QMessageBox.StandardButton.Discard:
-            self.adjustments.cancel()
-            return True
-        dialog = QProgressDialog("正在套用調整…", "取消", 0, 0, self)
-        dialog.setWindowModality(Qt.WindowModality.WindowModal)
-        results = []
-
-        def finished(success):
-            results.append(success)
-            dialog.accept()
-
-        self.adjustments.completed.connect(finished)
-        dialog.canceled.connect(self.adjustments.cancel)
-        try:
-            self.adjustments.apply()
-            if not results:
-                dialog.exec()
-            return bool(results and results[-1])
-        finally:
-            self.adjustments.completed.disconnect(finished)
-            dialog.deleteLater()
 
     @pyqtSlot(object)
     def _handle_effect_result(self, new_image):
@@ -924,6 +918,7 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
             self.compare_action.setChecked(False)
             return
         if checked:
+            self.animation_controller.pause()
             if self.magnifier_window:
                 self.magnifier_window.hide()
             self.comparison.activate()
@@ -994,3 +989,8 @@ class ImageEditorWindow(ArchiveWorkflowMixin, QMainWindow):
             logging.warning(f"縮放輸入處理異常: '{self.zoom_entry.text()}' - {e}")
         finally:
             self.zoom_entry.setText(f"{self.model.scale * 100:.1f}%")
+
+    def open_crop_dialog(self, checked: bool = False) -> None: self.ui_manager.open_crop_dialog()
+    def toggle_fullscreen(self, checked: bool = False) -> None: self.image_fullscreen_controller.toggle_fullscreen()
+    def toggle_exif_hud(self, checked: bool = False) -> None: self.image_fullscreen_controller.toggle_hud()
+    def open_batch_converter(self, checked: bool = False) -> None: self.ui_manager.open_batch_converter()

@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-11-30
+
+### Added
+
+- 支援 `.zip` 與 `.cbz` 圖包／漫畫瀏覽（`ArchiveManager.extract_zip()` / `extract()`），採 64KB 串流寫出與實時位元組限制防範偽造檔頭 ZIP Bomb，並驗證路徑遍歷、符號連結與 Windows 保留名稱。
+- 新增互動式裁切對話框（`CropDialog` / `CropCanvas`，`Ctrl+Shift+C`），支援自由／原始／1:1／4:3／3:2／16:9／9:16 比例鎖定、三分線輔助網格、8 控制點拖曳與像素數值雙向微調，完整接入 `EditHistory` Undo／Redo。
+- 新增動畫圖片播放（GIF / APNG / Animated WebP，`AnimationController`），於畫布底部提供半透明浮動膠囊控制列（播放／暫停、逐幀 `<` / `>`、影格滑桿、0.5x / 1x / 2x 倍速與 `Space` 快捷鍵）。
+- 新增圖片純淨全螢幕模式（`F11` / `Esc`）、滑鼠移動自動顯隱浮動左右切換按鈕（`‹` / `›`）與右上控制膠囊（頁碼／資訊 HUD／退出），以及按 `I` 鍵切換的滑鼠穿透式半透明 EXIF HUD（`ImageFullscreenController` / `ExifHudOverlay`）。
+- 新增「工具 → 批次轉檔與最佳化...」（`BatchConvertDialog` / `BatchConvertWorker`），支援拖放圖片與遞迴資料夾、輸出 `WEBP` / `JPEG` / `PNG`、品質設定、最大邊長等比縮小（不放大）、一鍵移除 EXIF／GPS 隱私資訊、自動編號防覆寫與背景取消。
+
+### Changed
+
+- 擴充 `atomic_save()` 支援 `quality` 與 `strip_exif` 選項，並於 `PixmapCache` 新增 `render_scaled()` 供動態影格直接縮放繪製而不污染靜態快取。
+- 抽離 `AdjustmentController.resolve_pending()` 與 `VideoController.handle_key()`，維持主視窗精簡結構（996 行）；新增 `crop`、`fullscreen`、`info-hud`、`batch-convert` 單色向量圖示。
+
+### Fixed
+
+- 修正全螢幕與一般檢視下 `QScrollArea` 消耗 `← / →` 方向鍵導致無法切換圖片的問題（新增視窗與畫布層級事件過濾器，支援 `← / →`、`PageUp / PageDown`、`F11`、`Esc`、`I`，同時保留可見輸入框的正常鍵盤編輯），並於全螢幕期間隱藏畫布操作提示 Tooltip。
+
 ## [2.6.0] - 2026-11-27
 
 ### Added

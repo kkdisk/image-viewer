@@ -97,6 +97,10 @@ class VectorIconEngine(QIconEngine):
             "trash": self._draw_trash,
             "folder-move": self._draw_folder_move,
             "eye": self._draw_eye,
+            "crop": self._draw_crop,
+            "fullscreen": self._draw_fullscreen,
+            "info-hud": self._draw_info_hud,
+            "batch-convert": self._draw_batch_convert,
         }
         drawer = drawers.get(self.icon_name)
         if drawer:
@@ -304,6 +308,37 @@ class VectorIconEngine(QIconEngine):
         p.drawPath(path)
         p.setBrush(c)
         p.drawEllipse(QRectF(10, 10, 4, 4))
+
+    @staticmethod
+    def _draw_crop(p: QPainter, _c: QColor) -> None:
+        p.drawLine(6, 3, 6, 18)
+        p.drawLine(6, 18, 21, 18)
+        p.drawLine(3, 6, 18, 6)
+        p.drawLine(18, 6, 18, 21)
+
+    @staticmethod
+    def _draw_fullscreen(p: QPainter, _c: QColor) -> None:
+        for sx, sy, dx, dy in [
+            (4, 4, 5, 0), (4, 4, 0, 5),
+            (20, 4, -5, 0), (20, 4, 0, 5),
+            (4, 20, 5, 0), (4, 20, 0, -5),
+            (20, 20, -5, 0), (20, 20, 0, -5),
+        ]:
+            p.drawLine(sx, sy, sx + dx, sy + dy)
+
+    @staticmethod
+    def _draw_info_hud(p: QPainter, _c: QColor) -> None:
+        p.drawRoundedRect(QRectF(3, 4, 18, 16), 2.5, 2.5)
+        p.drawLine(12, 11, 12, 16)
+        p.drawPoint(12, 8)
+
+    @staticmethod
+    def _draw_batch_convert(p: QPainter, _c: QColor) -> None:
+        p.drawRoundedRect(QRectF(3, 7, 12, 13), 1.5, 1.5)
+        p.drawRoundedRect(QRectF(9, 4, 12, 13), 1.5, 1.5)
+        p.drawLine(13, 10, 17, 10)
+        p.drawLine(15, 8, 17, 10)
+        p.drawLine(15, 12, 17, 10)
 
 
 class ComparisonIconEngine(VectorIconEngine):

@@ -61,17 +61,32 @@ class PixmapCache:
                 logging.error(f"從 PIL Image 創建 QPixmap 失敗: {error}")
                 return QPixmap()
 
-        width = self._base_pixmap.size().width()
-        height = self._base_pixmap.size().height()
-        scaled_pixmap = self._base_pixmap.scaled(
-            max(1, int(width * rounded_scale)),
-            max(1, int(height * rounded_scale)),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
+        scaled_pixmap = self._scale_pixmap(self._base_pixmap, rounded_scale)
 
         while len(self._scaled_pixmaps) >= self.max_size:
             self._scaled_pixmaps.popitem(last=False)
 
         self._scaled_pixmaps[rounded_scale] = scaled_pixmap
         return scaled_pixmap
+
+    @staticmethod
+    def _scale_pixmap(base_pixmap: QPixmap, scale: float) -> QPixmap:
+        safe_scale = max(0.01, round(scale, 2))
+        return base_pixmap.scaled(
+            max(1, int(base_pixmap.size().width() * safe_scale)),
+            max(1, int(base_pixmap.size().height() * safe_scale)),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+
+    @classmethod
+    def render_scaled(cls, pil_image: Optional[Image.Image], scale: float) -> QPixmap:
+        """將單張 PIL 影像直接轉換並縮放為 QPixmap（不寫入快取，適用動態影格）。"""
+        if pil_image is None:
+            return QPixmap()
+        try:
+            base = QPixmap.fromImage(ImageQt(pil_image).copy())
+        except Exception as error:
+            logging.error(f"從 PIL Image 創建 QPixmap 失敗: {error}")
+            return QPixmap()
+        return cls._scale_pixmap(base, scale)

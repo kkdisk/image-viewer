@@ -14,7 +14,9 @@ from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtCore import QSize, Qt
 
 from image_viewer.config import Config, LANCZOS_RESAMPLE
+from image_viewer.ui.batch_convert_dialog import BatchConvertDialog
 from image_viewer.ui.comparison_view import ComparisonView
+from image_viewer.ui.crop_dialog import CropDialog
 from image_viewer.ui.icons import create_app_icon, create_icon
 from image_viewer.ui.widgets import HistogramWidget, ResizeDialog
 from image_viewer.utils.decorators import requires_image
@@ -106,14 +108,14 @@ class UIManager:
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         card_layout.addWidget(icon_label)
 
-        self.win.startup_label = QLabel("拖曳圖片、影片或 7z 壓縮檔至此")
+        self.win.startup_label = QLabel("拖曳圖片、影片或 7z / ZIP / CBZ 圖包至此")
         self.win.startup_label.setObjectName("titleLabel")
         self.win.startup_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         card_layout.addWidget(self.win.startup_label)
 
         hint = QLabel(
             "支援 JPG / PNG / WebP / GIF / MP4 等多種格式\n"
-            "滾輪依游標位置縮放 · 雙擊切換 100% / 最適 · Ctrl+B 雙圖比對"
+            "滾輪依游標位置縮放 · 雙擊切換 100% / 最適 · Ctrl+B 雙圖比對 · F11 全螢幕"
         )
         hint.setObjectName("subtitleLabel")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -159,6 +161,8 @@ class UIManager:
 
         self.win.prev_action = self._create_action("上一個", "go-previous", "Ctrl+Left", self.win.prev_media)
         self.win.next_action = self._create_action("下一個", "go-next", "Ctrl+Right", self.win.next_media)
+        self.win.crop_action = self._create_action(
+            "裁切...", "crop", "Ctrl+Shift+C", self.win.open_crop_dialog)
         self.win.resize_action = self._create_action(
             "調整尺寸...", "transform-scale", None, lambda: self._open_resize_dialog())
         self.win.rotate_left_action = self._create_action(
@@ -173,9 +177,15 @@ class UIManager:
         self.win.flip_vertical_action = self._create_action(
             "垂直翻轉", "object-flip-vertical", None,
             lambda: self.win._apply_effect(lambda img: img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)))
+        self.win.fullscreen_action = self._create_action(
+            "全螢幕顯示", "fullscreen", "F11", self.win.toggle_fullscreen, is_checkable=True)
+        self.win.toggle_hud_action = self._create_action(
+            "顯示資訊 HUD", "info-hud", "I", self.win.toggle_exif_hud, is_checkable=True)
         self.win.about_action = self._create_action("關於", "help-about", None, self.win._show_about_dialog)
         self.win.open_duplicate_checker_action = self._create_action(
             "重複圖片檢查", "system-search", None, self.win.open_duplicate_checker)
+        self.win.open_batch_converter_action = self._create_action(
+            "批次轉檔與最佳化...", "batch-convert", None, self.win.open_batch_converter)
 
     def create_menus(self) -> None:
         mb = self.win.menuBar()
@@ -197,6 +207,7 @@ class UIManager:
 
         transform_menu = edit_menu.addMenu("變換")
         transform_menu.addActions([
+            self.win.crop_action,
             self.win.resize_action,
             self.win.rotate_left_action,
             self.win.rotate_right_action,
@@ -209,6 +220,11 @@ class UIManager:
             self.win.zoom_in_action,
             self.win.zoom_out_action,
             self.win.fit_to_window_action,
+        ])
+        view_menu.addSeparator()
+        view_menu.addActions([
+            self.win.fullscreen_action,
+            self.win.toggle_hud_action,
         ])
         view_menu.addSeparator()
         view_menu.addAction(self.win.toggle_magnifier_action)
@@ -225,6 +241,7 @@ class UIManager:
 
         tools_menu = mb.addMenu("&工具")
         tools_menu.addAction(self.win.open_duplicate_checker_action)
+        tools_menu.addAction(self.win.open_batch_converter_action)
 
         help_menu = mb.addMenu("&說明")
         help_menu.addAction(self.win.about_action)
@@ -246,7 +263,7 @@ class UIManager:
         view_tb.addWidget(self.win.magnifier_factor_spinbox)
         self._create_toolbar("變換", [
             self.win.undo_action, self.win.redo_action, None,
-            self.win.rotate_left_action, self.win.rotate_right_action,
+            self.win.crop_action, self.win.rotate_left_action, self.win.rotate_right_action,
             self.win.flip_horizontal_action, self.win.flip_vertical_action,
         ])
         self._setup_statusbar_zoom_controls()
@@ -331,9 +348,11 @@ class UIManager:
             self.win._sync_central_view()
 
         if hasattr(self.win, 'image_label'):
+            fs_ctrl = getattr(self.win, 'image_fullscreen_controller', None)
+            is_fs = bool(fs_ctrl and fs_ctrl.is_fullscreen)
             self.win.image_label.setToolTip(
                 "滑鼠滾輪: 游標中心縮放\n左鍵拖曳: 平移\n雙擊: 切換 100% / 最適\nCtrl+M: 開啟/關閉放大鏡"
-                if has_image else ""
+                if (has_image and not is_fs) else ""
             )
 
         actions_to_toggle = [
@@ -342,6 +361,7 @@ class UIManager:
             self.win.zoom_in_action,
             self.win.zoom_out_action,
             self.win.fit_to_window_action,
+            self.win.crop_action,
             self.win.resize_action,
             self.win.rotate_left_action,
             self.win.rotate_right_action,
@@ -355,6 +375,8 @@ class UIManager:
         for action in actions_to_toggle:
             action.setEnabled(has_image and not busy and not applying)
         self.win.compare_action.setEnabled(has_image)
+        self.win.fullscreen_action.setEnabled(has_media)
+        self.win.toggle_hud_action.setEnabled(has_image)
         self.win.toggle_magnifier_action.setEnabled(has_image and not self.win.comparison.active and not busy)
         self.win.apply_adjustments_button.setEnabled(has_image and adjusting and not applying)
         self.win.cancel_adjustments_button.setEnabled(has_image and adjusting)
@@ -542,6 +564,32 @@ class UIManager:
         if new_size := dialog.get_dimensions():
             self.win._apply_effect(lambda img: img.resize((new_size.width(), new_size.height()), LANCZOS_RESAMPLE))
 
+    @requires_image
+    def open_crop_dialog(self, main_window=None) -> None:
+        if not self.win._resolve_adjustments() or self.win.model.image is None:
+            return
+        dialog = CropDialog(self.win.model.image, self.win)
+        if box := dialog.get_crop_box():
+            self.win._apply_effect(lambda img, b=box: img.crop(b))
+
+    def open_batch_converter(self) -> None:
+        dlg = getattr(self.win, "batch_convert_dialog", None)
+        if dlg is None:
+            dlg = BatchConvertDialog(self.config, self.win.theme_manager, self.win)
+            self.win.batch_convert_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def build_open_file_filters(self) -> str:
+        img_exts = " ".join(f"*{ext}" for ext in self.config.SUPPORTED_IMAGE_EXTENSIONS)
+        vid_exts = " ".join(f"*{ext}" for ext in self.config.SUPPORTED_VIDEO_EXTENSIONS)
+        arc_exts = " ".join(f"*{ext}" for ext in self.config.SUPPORTED_ARCHIVE_EXTENSIONS)
+        return (
+            f"支援的檔案 ({img_exts} {vid_exts} {arc_exts});;"
+            f"圖片 ({img_exts});;影片 ({vid_exts});;壓縮檔 ({arc_exts});;所有檔案 (*.*)"
+        )
+
     def show_about_dialog(self) -> None:
         """顯示關於與常用快捷鍵對話框。"""
         shortcuts_html = """
@@ -550,12 +598,15 @@ class UIManager:
             <li><b>Ctrl+O</b>: 開啟檔案</li>
             <li><b>Ctrl+S / Ctrl+Shift+S</b>: 儲存 / 另存為</li>
             <li><b>Ctrl+Z / Ctrl+Shift+Z</b>: 復原 / 重做</li>
+            <li><b>Ctrl+Shift+C</b>: 互動式裁切</li>
             <li><b>Ctrl+B</b>: 雙圖比較</li>
+            <li><b>F11 / Esc</b>: 切換圖片或影片全螢幕</li>
+            <li><b>I</b>: 切換 EXIF 資訊 HUD</li>
             <li><b>\\ (按住)</b>: 調整期間暫時預覽原圖</li>
             <li><b>Ctrl+M</b>: 開啟/關閉放大鏡</li>
             <li><b>Ctrl+T</b>: 切換主題</li>
             <li><b>Ctrl+&larr; / Ctrl+&rarr;</b>: 上一個/下一個媒體</li>
-            <li><b>Space / &larr; / &rarr; / M</b>: 影片控制</li>
+            <li><b>Space / &larr; / &rarr; / M</b>: 影片或動畫控制</li>
             <li><b>滑鼠滾輪 / 雙擊</b>: 游標中心縮放 / 切換 100% 與最適</li>
         </ul>
         """

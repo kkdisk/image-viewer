@@ -154,6 +154,62 @@ class ThemeManager(QObject):
             background-color: #f3f4f6;
             border-top: 1px solid #d0d7de;
         }
+        QFrame#hudOverlay {
+            background-color: rgba(20, 22, 26, 215);
+            border: 1px solid rgba(255, 255, 255, 45);
+            border-radius: 8px;
+            padding: 8px 12px;
+        }
+        QFrame#hudOverlay QLabel { color: #f0f2f5; background: transparent; font-size: 12px; }
+        QFrame#animationBar {
+            background-color: rgba(24, 26, 30, 225);
+            border: 1px solid rgba(255, 255, 255, 45);
+            border-radius: 18px;
+            padding: 4px 10px;
+        }
+        QFrame#animationBar QLabel { color: #f0f2f5; background: transparent; font-size: 12px; }
+        QFrame#animationBar QPushButton {
+            background-color: rgba(255, 255, 255, 22);
+            border: 1px solid rgba(255, 255, 255, 35);
+            color: #f0f2f5;
+            padding: 3px 8px;
+            border-radius: 10px;
+        }
+        QFrame#animationBar QComboBox {
+            background-color: rgba(40, 44, 52, 230);
+            color: #f0f2f5;
+            border: 1px solid rgba(255, 255, 255, 40);
+            border-radius: 8px;
+            padding: 2px 6px;
+        }
+        QPushButton#fsNavBtn {
+            background-color: rgba(20, 22, 26, 175);
+            border: 1px solid rgba(255, 255, 255, 50);
+            color: #ffffff;
+            font-size: 24px;
+            font-weight: bold;
+            border-radius: 22px;
+            padding: 0 0 3px 0;
+        }
+        QPushButton#fsNavBtn:hover { background-color: rgba(0, 120, 215, 215); }
+        QPushButton#fsNavBtn:disabled {
+            background-color: rgba(20, 22, 26, 75);
+            color: rgba(255, 255, 255, 70);
+        }
+        QFrame#fsTopBar {
+            background-color: rgba(20, 22, 26, 200);
+            border: 1px solid rgba(255, 255, 255, 45);
+            border-radius: 16px;
+        }
+        QFrame#fsTopBar QLabel { color: #f0f2f5; background: transparent; font-size: 12px; font-weight: bold; }
+        QFrame#fsTopBar QPushButton {
+            background-color: rgba(255, 255, 255, 24);
+            border: 1px solid rgba(255, 255, 255, 38);
+            color: #f0f2f5;
+            padding: 3px 10px;
+            border-radius: 10px;
+            font-size: 12px;
+        }
         QLabel#titleLabel { font-size: 16px; font-weight: bold; color: #1f2328; }
         QLabel#subtitleLabel { font-size: 12px; color: #59636e; }
         QLabel#statsLabel { font-size: 12px; color: #4b5563; }
@@ -203,6 +259,27 @@ class ThemeManager(QObject):
             background-color: #25272b; border: 1px solid #353840; border-radius: 8px;
         }
         QWidget#footerBar { background-color: #25262a; border-top: 1px solid #383a40; }
+        QFrame#hudOverlay {
+            background-color: rgba(20, 22, 26, 215);
+            border: 1px solid rgba(255, 255, 255, 45);
+            border-radius: 8px; padding: 8px 12px;
+        }
+        QFrame#hudOverlay QLabel { color: #f0f2f5; background: transparent; }
+        QFrame#animationBar {
+            background-color: rgba(24, 26, 30, 225);
+            border: 1px solid rgba(255, 255, 255, 45);
+            border-radius: 18px; padding: 4px 10px;
+        }
+        QFrame#animationBar QLabel { color: #f0f2f5; background: transparent; }
+        QPushButton#fsNavBtn {
+            background-color: rgba(20, 22, 26, 175); color: #ffffff;
+            font-size: 24px; font-weight: bold; border-radius: 22px;
+        }
+        QFrame#fsTopBar {
+            background-color: rgba(20, 22, 26, 200);
+            border: 1px solid rgba(255, 255, 255, 45); border-radius: 16px;
+        }
+        QFrame#fsTopBar QLabel, QFrame#fsTopBar QPushButton { color: #f0f2f5; background: transparent; }
         QPushButton#primaryBtn {
             background-color: #0078d7; color: #ffffff; border: none; border-radius: 5px; padding: 6px 12px;
         }

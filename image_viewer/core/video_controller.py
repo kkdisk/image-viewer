@@ -85,6 +85,24 @@ class VideoController(QObject):
         else:
             self.player.play()
 
+    def handle_key(self, key: int) -> bool:
+        """處理影片播放快捷鍵，若有處理則回傳 True。"""
+        from PyQt6.QtCore import Qt
+
+        actions = {
+            Qt.Key.Key_Space: self.toggle_playback,
+            Qt.Key.Key_Left: lambda: self.seek_relative(-5000),
+            Qt.Key.Key_Right: lambda: self.seek_relative(5000),
+            Qt.Key.Key_Up: lambda: self.volume_slider.setValue(min(100, self.volume_slider.value() + 5)),
+            Qt.Key.Key_Down: lambda: self.volume_slider.setValue(max(0, self.volume_slider.value() - 5)),
+            Qt.Key.Key_M: self.toggle_muted,
+        }
+        action = actions.get(key)
+        if action is None:
+            return False
+        action()
+        return True
+
     @pyqtSlot()
     def stop(self) -> None:
         self.player.stop()

@@ -1,7 +1,8 @@
 """調整預覽與正式編輯分離，僅在套用成功時建立歷史。"""
 
 from PIL import ImageChops
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtWidgets import QMessageBox, QProgressDialog
 
 from image_viewer.core.effect_controller import EffectController
 from image_viewer.core.image_ops import build_fine_tune_effect, build_white_balance_effect
@@ -170,3 +171,56 @@ class AdjustmentController(QObject):
     def shutdown(self, timeout_ms: int = 1000):
         self.cancel()
         return self.worker.stop(timeout_ms)
+
+    def resolve_pending(
+        self,
+        parent,
+        status_bar,
+        *,
+        busy_effect: bool = False,
+        pending_load: bool = False,
+    ) -> bool:
+        """解決未決調整：詢問使用者套用、放棄或取消；套用時顯示同步進度對話框。"""
+        if busy_effect or pending_load:
+            status_bar.showMessage("正在處理圖片，請稍候。", 2000)
+            return False
+        if not self.active:
+            return True
+        buttons = (
+            QMessageBox.StandardButton.Apply
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel
+        )
+        answer = QMessageBox.question(
+            parent,
+            "待處理的調整",
+            "要套用目前調整嗎？選擇放棄會取消預覽。",
+            buttons,
+            QMessageBox.StandardButton.Apply,
+        )
+        if answer == QMessageBox.StandardButton.Cancel:
+            return False
+        if answer == QMessageBox.StandardButton.Discard:
+            self.cancel()
+            return True
+        return self._apply_with_progress_dialog(parent)
+
+    def _apply_with_progress_dialog(self, parent) -> bool:
+        dialog = QProgressDialog("正在套用調整…", "取消", 0, 0, parent)
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        results: list[bool] = []
+
+        def finished(success: bool) -> None:
+            results.append(success)
+            dialog.accept()
+
+        self.completed.connect(finished)
+        dialog.canceled.connect(self.cancel)
+        try:
+            self.apply()
+            if not results:
+                dialog.exec()
+            return bool(results and results[-1])
+        finally:
+            self.completed.disconnect(finished)
+            dialog.deleteLater()

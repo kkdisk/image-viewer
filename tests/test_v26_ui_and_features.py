@@ -28,7 +28,7 @@ def test_vector_icons_and_app_icon_are_non_empty(qapp):
         "object-rotate-left", "object-rotate-right", "object-flip-horizontal",
         "object-flip-vertical", "transform-scale", "preferences-desktop-theme",
         "system-search", "help-about", "folder-add", "folder-remove",
-        "trash", "folder-move", "eye",
+        "trash", "folder-move", "eye", "crop", "fullscreen", "info-hud", "batch-convert",
     ]
     tm = ThemeManager(qapp)
     orig_palette = qapp.palette()
